@@ -19,6 +19,7 @@ import {
   createVente,
   getAllProduits,
   getAllVentes,
+  getResumeDettesClient,
   getStatistiquesCommerce,
   getVentePaiements,
   ouvrirFacturePdf,
@@ -28,6 +29,7 @@ import type {
   ModePaiementReel,
   PaiementVente,
   Produit,
+  ResumeDettesClient,
   StatistiquesCommerce,
   Vente,
 } from "../../../types/commerce";
@@ -100,7 +102,15 @@ export function VentesPage() {
 
   const [detailVente, setDetailVente] = useState<Vente | null>(null);
   const [detailPaiements, setDetailPaiements] = useState<PaiementVente[]>([]);
+  const [detailResume, setDetailResume] = useState<ResumeDettesClient | null>(
+    null,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
+
+  const [resumeClient, setResumeClient] = useState<ResumeDettesClient | null>(
+    null,
+  );
+  const [resumeLoading, setResumeLoading] = useState(false);
 
   const [paiementVente, setPaiementVente] = useState<Vente | null>(null);
   const [paiementMontant, setPaiementMontant] = useState("");
@@ -131,6 +141,30 @@ export function VentesPage() {
     };
   }, [statsKey]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!venteModalOpen || !venteClient) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    getResumeDettesClient(Number(venteClient))
+      .then((result) => {
+        if (!cancelled) setResumeClient(result);
+      })
+      .catch(() => {
+        if (!cancelled) setResumeClient(null);
+      })
+      .finally(() => {
+        if (!cancelled) setResumeLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [venteModalOpen, venteClient]);
+
   const venteItems = useMemo(() => ventes.data?.items ?? [], [ventes.data]);
   const produitItems = useMemo(() => produits.data?.items ?? [], [produits.data]);
   const clientItems = useMemo(() => clients.data?.items ?? [], [clients.data]);
@@ -157,6 +191,11 @@ export function VentesPage() {
     () => Math.max(0, venteTotal - (Number(venteMontantPaye) || 0)),
     [venteTotal, venteMontantPaye],
   );
+
+  const resumeActif = venteModalOpen && venteClient ? resumeClient : null;
+  const resumeEnCours = venteModalOpen && venteClient && resumeLoading;
+  const detteAvant = Number(resumeActif?.montant_total ?? 0);
+  const detteApres = detteAvant + venteReste;
 
   const clientSelectionne = useMemo(
     () => clientItems.find((client) => String(client.id) === venteClient) ?? null,
@@ -244,8 +283,16 @@ export function VentesPage() {
     currentPage * PAGE_SIZE,
   );
 
+  const handleVenteClientChange = (clientId: string) => {
+    setVenteClient(clientId);
+    setResumeClient(null);
+    setResumeLoading(Boolean(clientId));
+  };
+
   const openCreateVente = () => {
     setVenteClient("");
+    setResumeClient(null);
+    setResumeLoading(false);
     setVenteLignes([EMPTY_LIGNE]);
     setVenteMontantPaye("0");
     setVenteModePaiement("CREDIT");
@@ -337,10 +384,17 @@ export function VentesPage() {
           prix_unitaire: ligne.prix_unitaire || undefined,
         })),
       });
+      const messageDette =
+        detteApres > 0
+          ? ` Dette totale du client après cette commande : ${formatMoney(
+              String(detteApres),
+              devise,
+            )}.`
+          : "";
       setSuccess(
         `La vente ${vente.reference} a été validée.${
           vente.numero_facture ? ` Facture ${vente.numero_facture}.` : ""
-        }`,
+        }${messageDette}`,
       );
       setVenteModalOpen(false);
       refreshAll();
@@ -374,13 +428,25 @@ export function VentesPage() {
   const openDetail = async (vente: Vente) => {
     setDetailVente(vente);
     setDetailPaiements([]);
+    setDetailResume(null);
     setDetailLoading(true);
 
     try {
-      const result = await getVentePaiements(vente.id);
-      setDetailPaiements(result.items);
-    } catch (error) {
-      setActionError(getApiError(error).message);
+      const [paiements, resume] = await Promise.allSettled([
+        getVentePaiements(vente.id),
+        getResumeDettesClient(vente.client),
+      ]);
+
+      if (paiements.status === "fulfilled") {
+        setDetailPaiements(paiements.value.items);
+      } else {
+        setActionError(getApiError(paiements.reason).message);
+      }
+      if (resume.status === "fulfilled") {
+        setDetailResume(resume.value);
+      } else if (paiements.status === "fulfilled") {
+        setActionError(getApiError(resume.reason).message);
+      }
     } finally {
       setDetailLoading(false);
     }
@@ -727,7 +793,9 @@ export function VentesPage() {
               <Select
                 id="vente-client"
                 value={venteClient}
-                onChange={(event) => setVenteClient(event.target.value)}
+                onChange={(event) =>
+                  handleVenteClientChange(event.target.value)
+                }
                 className="mt-1"
               >
                 <option value="">Sélectionner...</option>
@@ -775,6 +843,43 @@ export function VentesPage() {
               </span>
             </p>
           )}
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <p className="text-xs uppercase tracking-wide text-muted">
+                Valeur de la commande
+              </p>
+              <p className="mt-1 font-semibold text-ink">
+                {formatMoney(String(venteTotal), devise)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border bg-surface p-3">
+              <p className="text-xs uppercase tracking-wide text-muted">
+                Dette avant commande
+              </p>
+              <p className="mt-1 font-semibold text-ink">
+                {resumeEnCours
+                  ? "..."
+                  : formatMoney(String(detteAvant), devise)}
+              </p>
+              <p className="mt-1 text-xs text-muted">
+                {venteClient
+                  ? `${resumeActif?.nombre_dettes ?? 0} dette(s) en cours`
+                  : "Sélectionnez un client"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs uppercase tracking-wide text-amber-800">
+                Dette après commande
+              </p>
+              <p className="mt-1 font-semibold text-amber-900">
+                {formatMoney(String(detteApres), devise)}
+              </p>
+              <p className="mt-1 text-xs text-amber-800">
+                Ancienne dette + reste à payer
+              </p>
+            </div>
+          </div>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -1106,6 +1211,44 @@ export function VentesPage() {
                 <p className="mt-1 font-semibold text-red-600">
                   {formatMoney(detailVente.reste_a_payer, devise)}
                 </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-white p-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                Suivi de la dette du client
+              </p>
+              <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-xs uppercase tracking-wide text-muted">
+                    Montant de la commande
+                  </p>
+                  <p className="mt-1 font-semibold text-ink">
+                    {formatMoney(detailVente.montant_total, devise)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-xs uppercase tracking-wide text-amber-800">
+                    Dette après commande
+                  </p>
+                  <p className="mt-1 font-semibold text-amber-900">
+                    {detailLoading
+                      ? "..."
+                      : formatMoney(String(detailResume?.montant_total ?? 0), devise)}
+                  </p>
+                  <p className="mt-1 text-xs text-amber-800">
+                    Reste sur cette vente :{" "}
+                    {formatMoney(detailVente.reste_a_payer, devise)}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-surface p-3">
+                  <p className="text-xs uppercase tracking-wide text-muted">
+                    Dettes en cours
+                  </p>
+                  <p className="mt-1 font-semibold text-ink">
+                    {detailLoading ? "..." : (detailResume?.nombre_dettes ?? 0)}
+                  </p>
+                </div>
               </div>
             </div>
 

@@ -21,6 +21,7 @@ import type {
   ProduitUnitePayload,
   Reception,
   ReceptionPayload,
+  ResumeDettesClient,
   StatistiquesCommerce,
   StatistiquesCommerceAdmin,
   Vente,
@@ -365,6 +366,16 @@ export function getAllDettes(
   filters: CommerceFilters = {},
 ): Promise<AllPagesResult<DetteCommerciale>> {
   return fetchAllPagesWithParams<DetteCommerciale>(`${BASE}/dettes/`, filters);
+}
+
+export async function getResumeDettesClient(
+  client: number,
+): Promise<ResumeDettesClient> {
+  const response = await api.get<ResumeDettesClient>(
+    `${BASE}/dettes/resume/`,
+    { params: { client } },
+  );
+  return response.data;
 }
 
 export async function getConfigurationNotifications(): Promise<ConfigurationNotification> {

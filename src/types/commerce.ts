@@ -351,6 +351,14 @@ export interface DetteCommerciale {
   date_modification: string;
 }
 
+export interface ResumeDettesClient {
+  client: number;
+  client_nom: string;
+  solde_du: string;
+  montant_total: string;
+  nombre_dettes: number;
+}
+
 export interface ConfigurationNotification {
   sms_actif: boolean;
   whatsapp_actif: boolean;
