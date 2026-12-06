@@ -200,12 +200,15 @@ export interface MouvementStock {
 
 export interface LigneVente {
   id: number;
-  produit: number;
+  type_ligne: "CATALOGUE" | "LIBRE";
+  produit: number | null;
+  produit_temporaire?: number | null;
   nom_produit: string;
+  description?: string;
   unite_nom: string;
   quantite: string;
-  quantite_base: string;
   prix_unitaire: string;
+  remise?: string;
   sous_total: string;
 }
 
@@ -213,9 +216,13 @@ export interface Vente {
   id: number;
   reference: string;
   numero_facture: string | null;
-  client: number;
+  client: number | null;
+  type_client?: "COMPTE" | "OCCASIONNEL";
+  source?: "STANDARD" | "FACTURATION_RAPIDE";
   client_nom: string;
   client_telephone: string;
+  client_adresse?: string;
+  client_compte_active?: boolean | null;
   statut: StatutVente;
   statut_display: string;
   montant_total: string;
@@ -233,18 +240,56 @@ export interface Vente {
 }
 
 export interface LigneVentePayload {
-  produit: number;
-  unite: number;
+  type_ligne?: "CATALOGUE" | "LIBRE";
+  produit?: number;
+  unite?: number;
+  nom_produit?: string;
+  description?: string;
+  unite_nom?: string;
   quantite: string;
   prix_unitaire?: string;
+  remise?: string;
+}
+
+export interface ClientOccasionnelPayload {
+  nom?: string;
+  prenom?: string;
+  telephone?: string;
+  adresse?: string;
 }
 
 export interface VentePayload {
-  client: number;
+  client?: number | null;
+  client_occasionnel?: ClientOccasionnelPayload;
   lignes: LigneVentePayload[];
   montant_paye?: string;
   mode_paiement?: ModePaiement;
   cle_idempotence?: string;
+}
+
+export interface ProduitTemporaire {
+  id: number;
+  nom: string;
+  description: string;
+  prix_utilise: string;
+  nombre_factures: number;
+  statut: "EN_ATTENTE" | "INTEGRE" | "IGNORE";
+  statut_display: string;
+  produit_officiel: number | null;
+  produit_officiel_nom: string | null;
+  date_premiere_utilisation: string;
+  date_derniere_utilisation: string;
+  date_integration: string | null;
+}
+
+export interface ProduitSimilaire {
+  id: number;
+  nom: string;
+  reference: string;
+  prix_vente: string;
+  unite_base: string;
+  unite_id: number | null;
+  prix_effectif: string;
 }
 
 export interface PaiementVente {

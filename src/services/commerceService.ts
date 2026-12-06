@@ -250,6 +250,25 @@ export function getAllVentes(filters: CommerceFilters = {}): Promise<AllPagesRes
   return fetchAllPagesWithParams<Vente>(`${BASE}/ventes/`, filters);
 }
 
+export async function rechercherProduitsSimilaires(nom: string): Promise<import("../types/commerce").ProduitSimilaire[]> {
+  const response = await api.get(`${BASE}/produits/similaires/`, { params: { nom } });
+  return response.data;
+}
+
+export function getAllProduitsTemporaires(filters: CommerceFilters = {}): Promise<AllPagesResult<import("../types/commerce").ProduitTemporaire>> {
+  return fetchAllPagesWithParams(`${BASE}/produits-temporaires/`, filters);
+}
+
+export async function integrerProduitTemporaire(id: number, payload: Record<string, unknown>) {
+  const response = await api.post(`${BASE}/produits-temporaires/${id}/integrer/`, payload);
+  return response.data;
+}
+
+export async function ignorerProduitTemporaire(id: number) {
+  const response = await api.post(`${BASE}/produits-temporaires/${id}/ignorer/`);
+  return response.data;
+}
+
 export async function createVente(payload: VentePayload): Promise<Vente> {
   const response = await api.post<Vente>(`${BASE}/ventes/`, payload);
   return response.data;

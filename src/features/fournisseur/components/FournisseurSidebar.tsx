@@ -35,6 +35,7 @@ const NAV_ITEMS: SidebarNavItem[] = [
   { to: "/fournisseur/produits", label: "Produits et stock", icon: Package },
   { to: "/fournisseur/achats", label: "Achats", icon: ShoppingCart },
   { to: "/fournisseur/ventes", label: "Ventes", icon: Receipt },
+  { to: "/fournisseur/produits-a-integrer", label: "Produits à intégrer", icon: Package },
   { to: "/fournisseur/factures", label: "Factures", icon: FileText },
   { to: "/fournisseur/abonnement", label: "Mon abonnement", icon: CreditCard },
   { to: "/fournisseur/profil", label: "Mon profil et paramètres", icon: Settings },

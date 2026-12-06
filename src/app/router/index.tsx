@@ -32,6 +32,7 @@ import { FinancesPage } from "../../features/fournisseur/pages/FinancesPage";
 import { ProduitsPage } from "../../features/fournisseur/pages/ProduitsPage";
 import { AchatsPage } from "../../features/fournisseur/pages/AchatsPage";
 import { VentesPage } from "../../features/fournisseur/pages/VentesPage";
+import { ProduitsTemporairesPage } from "../../features/fournisseur/pages/ProduitsTemporairesPage";
 import { FacturesCommercePage } from "../../features/fournisseur/pages/FacturesCommercePage";
 import { AbonnementPage } from "../../features/fournisseur/pages/AbonnementPage";
 import { ProfilPage } from "../../features/fournisseur/pages/ProfilPage";
@@ -139,6 +140,7 @@ export const router = createBrowserRouter([
       { path: "produits", element: <ProduitsPage /> },
       { path: "achats", element: <AchatsPage /> },
       { path: "ventes", element: <VentesPage /> },
+      { path: "produits-a-integrer", element: <ProduitsTemporairesPage /> },
       { path: "factures", element: <FacturesCommercePage /> },
       { path: "abonnement", element: <AbonnementPage /> },
       { path: "profil", element: <ProfilPage /> },
