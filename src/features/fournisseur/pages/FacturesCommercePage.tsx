@@ -27,6 +27,7 @@ import { Pagination } from "../../../shared/ui/pagination";
 import { Select } from "../../../shared/ui/select";
 import { useFournisseur } from "../context/fournisseurContextCore";
 import { formatDate, formatMoney } from "../lib/format";
+import { PrintPreviewModal } from "../../printing/components/PrintPreviewModal";
 
 const PAGE_SIZE = 10;
 
@@ -41,6 +42,7 @@ export function FacturesCommercePage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [detailFacture, setDetailFacture] = useState<Facture | null>(null);
   const [pdfLoadingId, setPdfLoadingId] = useState<number | null>(null);
+  const [printFactureId, setPrintFactureId] = useState<number | null>(null);
 
   const factureItems = useMemo(() => factures.data?.items ?? [], [factures.data]);
   const devise = abonnement?.plan?.devise ?? abonnement?.abonnement?.devise ?? "FCFA";
@@ -203,37 +205,19 @@ export function FacturesCommercePage() {
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex flex-wrap items-center justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setDetailFacture(facture)}
-                        >
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setDetailFacture(facture)}>
                           <Eye className="h-4 w-4" />
                         </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={pdfLoadingId === facture.id}
-                          onClick={() => handleOpenPdf(facture)}
-                        >
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setPrintFactureId(facture.id)}>
                           <Printer className="h-4 w-4" />
+                          Imprimer
+                        </Button>
+                        <Button type="button" variant="ghost" size="sm" disabled={pdfLoadingId === facture.id} onClick={() => handleOpenPdf(facture)}>
+                          <FileText className="h-4 w-4" />
                           {pdfLoadingId === facture.id ? "..." : "PDF"}
                         </Button>
                         {facture.lien_public && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() =>
-                              window.open(
-                                facture.lien_public,
-                                "_blank",
-                                "noopener,noreferrer",
-                              )
-                            }
-                          >
+                          <Button type="button" variant="ghost" size="sm" onClick={() => window.open(facture.lien_public, "_blank", "noopener,noreferrer")}>
                             <Link2 className="h-4 w-4" />
                             Lien
                           </Button>
@@ -356,18 +340,20 @@ export function FacturesCommercePage() {
                   Lien public
                 </Button>
               )}
-              <Button
-                type="button"
-                onClick={() => handleOpenPdf(detailFacture)}
-                disabled={pdfLoadingId === detailFacture.id}
-              >
+              <Button type="button" variant="outline" onClick={() => handleOpenPdf(detailFacture)} disabled={pdfLoadingId === detailFacture.id}>
+                <FileText className="h-4 w-4" />
+                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF"}
+              </Button>
+              <Button type="button" onClick={() => { setPrintFactureId(detailFacture.id); }}>
                 <Printer className="h-4 w-4" />
-                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Imprimer"}
+                Imprimer
               </Button>
             </div>
           </div>
         )}
       </Modal>
+
+      <PrintPreviewModal open={printFactureId !== null} factureId={printFactureId} onClose={() => setPrintFactureId(null)} />
     </div>
   );
 }

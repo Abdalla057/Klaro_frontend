@@ -3,6 +3,7 @@ import {
   Banknote,
   CreditCard,
   FileText,
+  Printer,
   LayoutDashboard,
   LogOut,
   Package,
@@ -37,6 +38,7 @@ const NAV_ITEMS: SidebarNavItem[] = [
   { to: "/fournisseur/ventes", label: "Ventes", icon: Receipt },
   { to: "/fournisseur/produits-a-integrer", label: "Produits à intégrer", icon: Package },
   { to: "/fournisseur/factures", label: "Factures", icon: FileText },
+  { to: "/fournisseur/impression", label: "Impression", icon: Printer },
   { to: "/fournisseur/abonnement", label: "Mon abonnement", icon: CreditCard },
   { to: "/fournisseur/profil", label: "Mon profil et paramètres", icon: Settings },
 ];

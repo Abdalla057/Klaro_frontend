@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Banknote, Eye, FileText, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Banknote, Eye, FileText, Plus, Printer, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useAllPages } from "../../../hooks/useAllPages";
 import { getApiError } from "../../../services/apiError";
 import { getAllClients } from "../../../services/clientService";
@@ -32,6 +32,7 @@ import { StatCard } from "../../../shared/ui/stat-card";
 import { Textarea } from "../../../shared/ui/textarea";
 import { useFournisseur } from "../context/fournisseurContextCore";
 import { formatDate, formatMoney } from "../lib/format";
+import { PrintPreviewModal } from "../../printing/components/PrintPreviewModal";
 import { MODES_PAIEMENT, MODE_PAIEMENT_LABELS, VENTE_STATUS } from "../lib/commerceStatus";
 
 const PAGE_SIZE = 10;
@@ -88,6 +89,7 @@ export function VentesPage() {
   const [paiementCommentaire, setPaiementCommentaire] = useState("");
   const [paiementSaving, setPaiementSaving] = useState(false);
   const [pdfLoadingId, setPdfLoadingId] = useState<number | null>(null);
+  const [printFactureId, setPrintFactureId] = useState<number | null>(null);
 
   useEffect(() => { let cancelled = false; getStatistiquesCommerce().then((v)=>{ if(!cancelled) setStats(v); }).catch(()=>{ if(!cancelled) setStats(null); }).finally(()=>{ if(!cancelled) setStatsLoading(false); }); return ()=>{ cancelled=true; }; }, [statsKey]);
   useEffect(() => { let cancelled=false; if(!venteModalOpen || !venteClient){ return ()=>{cancelled=true;}; } getResumeDettesClient(Number(venteClient)).then((r)=>{ if(!cancelled) setResumeClient(r); }).catch(()=>{ if(!cancelled) setResumeClient(null); }).finally(()=>{ if(!cancelled) setResumeLoading(false); }); return ()=>{ cancelled=true; }; }, [venteModalOpen, venteClient]);
@@ -199,7 +201,7 @@ export function VentesPage() {
                 <td className="whitespace-nowrap px-5 py-3"><span className={soldee ? "text-emerald-700" : "font-medium text-red-600"}>{formatMoney(vente.reste_a_payer, devise)}</span></td>
                 <td className="px-5 py-3"><div className="flex flex-col gap-1"><Badge tone={annulee ? "neutral" : soldee ? "success" : "warning"}>{annulee ? "Annulée" : soldee ? "Soldée" : "Reste dû"}</Badge><span className="text-[11px] text-muted">{MODE_PAIEMENT_LABELS[vente.mode_paiement]}</span></div></td>
                 <td className="whitespace-nowrap px-5 py-3 text-muted">{formatDate(vente.date_creation, true)}</td>
-                <td className="px-5 py-3"><div className="flex flex-wrap items-center justify-end gap-1"><Button type="button" variant="ghost" size="sm" onClick={()=>openDetail(vente)}><Eye className="h-4 w-4" /></Button>{!soldee && !annulee && <Button type="button" variant="ghost" size="sm" disabled={!canWrite} onClick={()=>openPaiement(vente)}><Banknote className="h-4 w-4" />Paiement</Button>}{vente.facture_id && <Button type="button" variant="ghost" size="sm" disabled={pdfLoadingId===vente.id} onClick={()=>handleOpenPdf(vente)}><FileText className="h-4 w-4" />{pdfLoadingId===vente.id?"...":"Facture"}</Button>}<Badge tone={config.tone}>{config.label}</Badge></div></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap items-center justify-end gap-1"><Button type="button" variant="ghost" size="sm" onClick={()=>openDetail(vente)}><Eye className="h-4 w-4" /></Button>{!soldee && !annulee && <Button type="button" variant="ghost" size="sm" disabled={!canWrite} onClick={()=>openPaiement(vente)}><Banknote className="h-4 w-4" />Paiement</Button>}{vente.facture_id && <Button type="button" variant="ghost" size="sm" onClick={()=>setPrintFactureId(vente.facture_id)}><Printer className="h-4 w-4" />Imprimer</Button>}{vente.facture_id && <Button type="button" variant="ghost" size="sm" disabled={pdfLoadingId===vente.id} onClick={()=>handleOpenPdf(vente)}><FileText className="h-4 w-4" />{pdfLoadingId===vente.id?"...":"PDF"}</Button>}<Badge tone={config.tone}>{config.label}</Badge></div></td>
               </tr>); })}
           </tbody></table></div>)}
         <Pagination page={currentPage} totalPages={totalPages} totalItems={filteredVentes.length} pageSize={PAGE_SIZE} itemLabel="factures" onPageChange={setPage} />
@@ -368,8 +370,11 @@ export function VentesPage() {
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={()=>setPaiementVente(null)}>Annuler</Button><Button type="button" onClick={handlePaiement} disabled={paiementSaving || Number(paiementMontant) <= 0}>{paiementSaving ? "Enregistrement..." : "Enregistrer le paiement"}</Button></div>
         </div>
       </Modal>
+      <PrintPreviewModal open={printFactureId !== null} factureId={printFactureId} onClose={() => setPrintFactureId(null)} />
     </div>
   );
 }
 
+  // Print modal mounted at page level
+// NOTE: rendered inside component return via fragment is not possible here; handled below
 export default VentesPage;

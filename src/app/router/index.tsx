@@ -34,6 +34,7 @@ import { AchatsPage } from "../../features/fournisseur/pages/AchatsPage";
 import { VentesPage } from "../../features/fournisseur/pages/VentesPage";
 import { ProduitsTemporairesPage } from "../../features/fournisseur/pages/ProduitsTemporairesPage";
 import { FacturesCommercePage } from "../../features/fournisseur/pages/FacturesCommercePage";
+import { PrintingSettingsPage } from "../../features/printing/pages/PrintingSettingsPage";
 import { AbonnementPage } from "../../features/fournisseur/pages/AbonnementPage";
 import { ProfilPage } from "../../features/fournisseur/pages/ProfilPage";
 import { AdminLayout } from "../../features/admin/layouts/AdminLayout";
@@ -143,6 +144,7 @@ export const router = createBrowserRouter([
       { path: "produits-a-integrer", element: <ProduitsTemporairesPage /> },
       { path: "factures", element: <FacturesCommercePage /> },
       { path: "abonnement", element: <AbonnementPage /> },
+      { path: "impression", element: <PrintingSettingsPage /> },
       { path: "profil", element: <ProfilPage /> },
     ],
   },
