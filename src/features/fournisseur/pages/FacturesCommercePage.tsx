@@ -344,7 +344,7 @@ export function FacturesCommercePage() {
                 <FileText className="h-4 w-4" />
                 {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF"}
               </Button>
-              <Button type="button" onClick={() => { setPrintFactureId(detailFacture.id); }}>
+              <Button type="button" onClick={() => { const id = detailFacture.id; setDetailFacture(null); setPrintFactureId(id); }}>
                 <Printer className="h-4 w-4" />
                 Imprimer
               </Button>

@@ -375,6 +375,4 @@ export function VentesPage() {
   );
 }
 
-  // Print modal mounted at page level
-// NOTE: rendered inside component return via fragment is not possible here; handled below
 export default VentesPage;

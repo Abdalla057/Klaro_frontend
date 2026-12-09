@@ -114,8 +114,10 @@ export function PrintingSettingsPage() {
     } catch (e) { setError(getApiError(e).message); }
   };
 
-  const onTestPrint = () => {
+  const onTestPrint = async () => {
     if (!settings) return;
+    setError(null);
+    setNotice(null);
     const now = new Date().toISOString();
     const payload = {
       document_type: "INVOICE" as const,
@@ -133,8 +135,10 @@ export function PrintingSettingsPage() {
       meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: true },
       rendering: { paper_format: settings.paper_format, paper_width_mm: (PAPER_OPTIONS.find(x=>x.value===settings.paper_format)?.width ?? 80), margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
     };
-    const ok = printInvoiceInBrowser(payload);
-    setNotice(ok ? "Page de test envoyée à la boîte de dialogue d'impression." : "La fenêtre d'impression a été bloquée par le navigateur.");
+    const result = await printInvoiceInBrowser(payload);
+    if (result.ok) setNotice("Page de test envoyée à la boîte de dialogue d'impression.");
+    else if (result.code === "POPUP_BLOCKED") setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups ou réessayez.");
+    else setError(`Impossible de lancer l'impression: ${result.message}`);
   };
 
   const saveSettings = async () => {

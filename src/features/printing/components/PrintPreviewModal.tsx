@@ -96,16 +96,22 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setError(null);
     setNotice(null);
     try {
-      const ok = printInvoiceInBrowser(context.payload);
-      if (!ok) {
-        await recordJob("FAILED", "Fenêtre d'impression bloquée par le navigateur.");
-        setError("La fenêtre d'impression a été bloquée. Autorisez les pop-ups puis réessayez.");
+      const result = await printInvoiceInBrowser(context.payload);
+      if (!result.ok) {
+        await recordJob("FAILED", result.message);
+        if (result.code === "POPUP_BLOCKED") {
+          setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez, ou utilisez le bouton PDF.");
+        } else {
+          setError(`Impossible de lancer l'impression: ${result.message}`);
+        }
         return;
       }
-      await recordJob("SENT", "Document envoyé à la boîte de dialogue d'impression du navigateur.");
-      setNotice("Document envoyé à la fenêtre d'impression. Vérifiez l'impression sur l'imprimante avant de considérer le ticket comme imprimé.");
+      await recordJob("SENT", `Document envoyé à l'impression (${result.method}).`);
+      setNotice("Document envoyé à la boîte de dialogue d'impression. Vérifiez le résultat sur l'imprimante avant de confirmer.");
     } catch (e) {
-      setError(getApiError(e).message);
+      const msg = e instanceof Error ? e.message : getApiError(e).message;
+      await recordJob("FAILED", msg);
+      setError(`Erreur interne lors de l'impression: ${msg}`);
     } finally {
       setBusy(null);
     }

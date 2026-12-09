@@ -1,4 +1,4 @@
-﻿import type { InvoicePrintPayload, PaperFormat } from "../../../types/printing";
+import type { InvoicePrintPayload, PaperFormat } from "../../../types/printing";
 
 function esc(value: unknown): string {
   return String(value ?? "")
@@ -25,7 +25,8 @@ function paperCss(format: PaperFormat, widthMm: number, marginMm: number): strin
   if (format === "A4") return `@page { size: A4 portrait; margin: ${marginMm}mm; } body{width:auto;}`;
   if (format === "A5") return `@page { size: A5 portrait; margin: ${marginMm}mm; } body{width:auto;}`;
   const w = widthMm || (format === "THERMAL_58" ? 58 : 80);
-  return `@page { size: ${w}mm auto; margin: ${Math.min(marginMm, 4)}mm; } body{width:${Math.max(40, w - Math.min(marginMm,4)*2)}mm;}`;
+  const m = Math.min(Math.max(marginMm, 0), 6);
+  return `@page { size: ${w}mm auto; margin: ${m}mm; } body{width:${Math.max(40, w - m * 2)}mm;}`;
 }
 
 export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
@@ -129,27 +130,147 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
 </body></html>`;
 }
 
-export function openPrintWindow(html: string, autoPrint = true): Window | null {
-  const win = window.open("", "_blank", "noopener,noreferrer,width=900,height=800");
-  if (!win) return null;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  if (autoPrint) {
-    let printed = false;
-    const trigger = () => {
-      if (printed) return;
-      printed = true;
-      try { win.print(); } catch { /* manual */ }
-    };
-    win.onload = () => setTimeout(trigger, 250);
-    setTimeout(trigger, 1000);
-  }
-  return win;
+export type PrintResult =
+  | { ok: true; method: "iframe" | "popup" }
+  | { ok: false; code: "POPUP_BLOCKED" | "PRINT_FAILED" | "INTERNAL_ERROR"; message: string };
+
+function waitForImages(doc: Document, timeoutMs = 2500): Promise<void> {
+  const images = Array.from(doc.images || []);
+  if (images.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; resolve(); };
+    const timer = window.setTimeout(finish, timeoutMs);
+    let pending = 0;
+    for (const img of images) {
+      if (img.complete) continue;
+      pending += 1;
+      const onDone = () => {
+        pending -= 1;
+        if (pending <= 0) { window.clearTimeout(timer); finish(); }
+      };
+      img.addEventListener("load", onDone, { once: true });
+      img.addEventListener("error", onDone, { once: true });
+    }
+    if (pending === 0) { window.clearTimeout(timer); finish(); }
+  });
 }
 
-export function printInvoiceInBrowser(payload: InvoicePrintPayload): boolean {
-  const html = renderInvoiceHtml(payload);
-  return Boolean(openPrintWindow(html, true));
+function printWithIframe(html: string): Promise<PrintResult> {
+  return new Promise((resolve) => {
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.setAttribute("title", "print-frame");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+
+    let settled = false;
+    const cleanup = () => {
+      window.setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1500);
+    };
+    const finish = (result: PrintResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const failSafe = window.setTimeout(() => {
+      finish({ ok: false, code: "PRINT_FAILED", message: "Le chargement du document d'impression a expiré." });
+    }, 8000);
+
+    try {
+      document.body.appendChild(iframe);
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      const win = iframe.contentWindow;
+      if (!doc || !win) {
+        window.clearTimeout(failSafe);
+        finish({ ok: false, code: "PRINT_FAILED", message: "Impossible de créer le document d'impression." });
+        return;
+      }
+
+      const runPrint = async () => {
+        try {
+          await waitForImages(doc);
+          // Let layout settle (important for thermal heights / fonts).
+          await new Promise((r) => window.setTimeout(r, 200));
+          win.focus();
+          win.print();
+          window.clearTimeout(failSafe);
+          finish({ ok: true, method: "iframe" });
+        } catch (err) {
+          window.clearTimeout(failSafe);
+          finish({ ok: false, code: "PRINT_FAILED", message: err instanceof Error ? err.message : "Échec du déclenchement de l'impression." });
+        }
+      };
+
+      // Use srcdoc when available (clean), fallback to document.write.
+      if ("srcdoc" in iframe) {
+        iframe.onload = () => { void runPrint(); };
+        iframe.srcdoc = html;
+      } else {
+        doc.open();
+        doc.write(html);
+        doc.close();
+        void runPrint();
+      }
+    } catch (err) {
+      window.clearTimeout(failSafe);
+      finish({ ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible de préparer le document d'impression." });
+    }
+  });
+}
+
+function openPrintPopup(html: string): PrintResult {
+  // IMPORTANT: no "noopener,noreferrer" feature string here because some browsers return null
+  // even when the popup opens (which falsely looks like a blocker). We null opener manually.
+  const win = window.open("", "_blank", "width=980,height=820");
+  if (!win) {
+    return { ok: false, code: "POPUP_BLOCKED", message: "La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez." };
+  }
+  try { win.opener = null; } catch { /* ignore */ }
+  try {
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    win.location.href = url;
+    win.addEventListener("load", () => {
+      window.setTimeout(() => {
+        try { win.focus(); win.print(); } catch { /* user can print manually */ }
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }, 250);
+    });
+    // Fallback if load doesn't fire (some browsers with blob URL navigation).
+    window.setTimeout(() => {
+      try { win.focus(); win.print(); } catch { /* manual */ }
+    }, 1200);
+    return { ok: true, method: "popup" };
+  } catch (err) {
+    try { win.close(); } catch { /* ignore */ }
+    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible d'ouvrir la fenêtre d'impression." };
+  }
+}
+
+export async function printInvoiceInBrowser(payload: InvoicePrintPayload): Promise<PrintResult> {
+  try {
+    const html = renderInvoiceHtml(payload);
+    // Primary: iframe (no popup permission needed). Fallback: popup.
+    const iframeResult = await printWithIframe(html);
+    if (iframeResult.ok) return iframeResult;
+    // Only fallback to popup when iframe couldn't print.
+    const popupResult = openPrintPopup(html);
+    if (popupResult.ok) return popupResult;
+    // Return the most actionable error.
+    if (popupResult.code === "POPUP_BLOCKED") return popupResult;
+    return iframeResult;
+  } catch (err) {
+    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'impression." };
+  }
 }
