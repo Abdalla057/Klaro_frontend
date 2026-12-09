@@ -158,14 +158,16 @@ function waitForImages(doc: Document, timeoutMs = 2500): Promise<void> {
 
 function printWithIframe(html: string): Promise<PrintResult> {
   return new Promise((resolve) => {
+    // Create iframe synchronously (caller should be in click handler).
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.setAttribute("title", "print-frame");
+    // Keep it renderable (0x0 can produce blank prints in some browsers).
     iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
+    iframe.style.left = "-10000px";
+    iframe.style.top = "0";
+    iframe.style.width = "1px";
+    iframe.style.height = "1px";
     iframe.style.border = "0";
     iframe.style.opacity = "0";
     iframe.style.pointerEvents = "none";
@@ -174,7 +176,7 @@ function printWithIframe(html: string): Promise<PrintResult> {
     const cleanup = () => {
       window.setTimeout(() => {
         if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
+      }, 2000);
     };
     const finish = (result: PrintResult) => {
       if (settled) return;
@@ -200,19 +202,19 @@ function printWithIframe(html: string): Promise<PrintResult> {
       const runPrint = async () => {
         try {
           await waitForImages(doc);
-          // Let layout settle (important for thermal heights / fonts).
-          await new Promise((r) => window.setTimeout(r, 200));
+          await new Promise((r) => window.setTimeout(r, 250));
           win.focus();
           win.print();
           window.clearTimeout(failSafe);
           finish({ ok: true, method: "iframe" });
         } catch (err) {
           window.clearTimeout(failSafe);
-          finish({ ok: false, code: "PRINT_FAILED", message: err instanceof Error ? err.message : "Échec du déclenchement de l'impression." });
+          const msg = err instanceof Error ? err.message : "Échec du déclenchement de l'impression.";
+          console.error("[PrintEngine] iframe print failed:", err);
+          finish({ ok: false, code: "PRINT_FAILED", message: msg });
         }
       };
 
-      // Use srcdoc when available (clean), fallback to document.write.
       if ("srcdoc" in iframe) {
         iframe.onload = () => { void runPrint(); };
         iframe.srcdoc = html;
@@ -224,6 +226,7 @@ function printWithIframe(html: string): Promise<PrintResult> {
       }
     } catch (err) {
       window.clearTimeout(failSafe);
+      console.error("[PrintEngine] iframe setup failed:", err);
       finish({ ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible de préparer le document d'impression." });
     }
   });
@@ -259,18 +262,55 @@ function openPrintPopup(html: string): PrintResult {
 }
 
 export async function printInvoiceInBrowser(payload: InvoicePrintPayload): Promise<PrintResult> {
+  // IMPORTANT: open the window synchronously (before any await) to preserve user gesture.
+  // The caller must not await anything before calling this.
+  let win: Window | null = null;
+  try {
+    win = window.open("", "_blank");
+  } catch {
+    win = null;
+  }
+
+  if (win) {
+    try {
+      win.opener = null;
+      const html = renderInvoiceHtml(payload);
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.document.title = `Facture-${payload.number || payload.document_id}`;
+      await waitForImages(win.document);
+      await new Promise((r) => window.setTimeout(r, 300));
+      win.focus();
+      win.print();
+      // Do not auto-close: some browsers cancel print if closed too early.
+      return { ok: true, method: "popup" };
+    } catch (err) {
+      console.error("[PrintEngine] popup print failed:", err);
+      try { win.close(); } catch { /* ignore */ }
+      return { ok: false, code: "PRINT_FAILED", message: err instanceof Error ? err.message : "Échec de l'impression via fenêtre." };
+    }
+  }
+
+  // Popup was actually blocked (win is null). Try iframe as fallback (no popup permission needed).
   try {
     const html = renderInvoiceHtml(payload);
-    // Primary: iframe (no popup permission needed). Fallback: popup.
     const iframeResult = await printWithIframe(html);
     if (iframeResult.ok) return iframeResult;
-    // Only fallback to popup when iframe couldn't print.
-    const popupResult = openPrintPopup(html);
-    if (popupResult.ok) return popupResult;
-    // Return the most actionable error.
-    if (popupResult.code === "POPUP_BLOCKED") return popupResult;
-    return iframeResult;
+    // Both failed: report real popup block only now.
+    return { ok: false, code: "POPUP_BLOCKED", message: "La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez, ou utilisez le bouton PDF." };
   } catch (err) {
+    console.error("[PrintEngine] print failed:", err);
     return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'impression." };
+  }
+}
+
+export function openInvoicePrintWindow(payload: InvoicePrintPayload): PrintResult {
+  // Manual fallback: must be called directly from a user click handler (sync).
+  try {
+    const html = renderInvoiceHtml(payload);
+    return openPrintPopup(html);
+  } catch (err) {
+    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'ouverture de la fenêtre d'impression." };
   }
 }

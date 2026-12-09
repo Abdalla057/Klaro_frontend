@@ -13,7 +13,7 @@ import {
   updatePrintJobStatus,
 } from "../../../services/printingService";
 import type { InvoicePrintContext, PrintJob, PrinterProfile } from "../../../types/printing";
-import { printInvoiceInBrowser, renderInvoiceHtml } from "../utils/invoiceTemplate";
+import { openInvoicePrintWindow, printInvoiceInBrowser, renderInvoiceHtml } from "../utils/invoiceTemplate";
 
 type Props = {
   open: boolean;
@@ -96,25 +96,45 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setError(null);
     setNotice(null);
     try {
+      // printInvoiceInBrowser opens the window synchronously on first line (user gesture safe).
       const result = await printInvoiceInBrowser(context.payload);
       if (!result.ok) {
-        await recordJob("FAILED", result.message);
+        void recordJob("FAILED", result.message);
         if (result.code === "POPUP_BLOCKED") {
-          setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez, ou utilisez le bouton PDF.");
+          setError("La fenêtre d'impression a été bloquée par le navigateur (pop-up). Autorisez les pop-ups pour ce site, ou utilisez le bouton PDF.");
         } else {
-          setError(`Impossible de lancer l'impression: ${result.message}`);
+          setError(`Impossible de lancer l'impression: ${result.message}. Vous pouvez utiliser le bouton PDF.`);
         }
         return;
       }
-      await recordJob("SENT", `Document envoyé à l'impression (${result.method}).`);
-      setNotice("Document envoyé à la boîte de dialogue d'impression. Vérifiez le résultat sur l'imprimante avant de confirmer.");
+      void recordJob("SENT", `Document envoyé à l'impression (${result.method}).`);
+      setNotice("La boîte de dialogue d'impression a été ouverte. Choisissez l'imprimante (Xprinter 80mm/58mm/A4) puis confirmez.");
     } catch (e) {
       const msg = e instanceof Error ? e.message : getApiError(e).message;
-      await recordJob("FAILED", msg);
+      void recordJob("FAILED", msg);
       setError(`Erreur interne lors de l'impression: ${msg}`);
     } finally {
       setBusy(null);
     }
+  };
+
+  const handleOpenPrintWindow = () => {
+    if (!context || !factureId) return;
+    setError(null);
+    setNotice(null);
+    // Synchronous on click: preserves user gesture for popup permission.
+    const result = openInvoicePrintWindow(context.payload);
+    if (!result.ok) {
+      void recordJob("FAILED", result.message);
+      if (result.code === "POPUP_BLOCKED") {
+        setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site, puis réessayez.");
+      } else {
+        setError(`Impossible d'ouvrir la fenêtre d'impression: ${result.message}`);
+      }
+      return;
+    }
+    void recordJob("SENT", "Document ouvert dans une fenêtre d'impression.");
+    setNotice("Fenêtre d'impression ouverte. Lancez l'impression depuis cette fenêtre.");
   };
 
   const handlePdf = async () => {
@@ -234,13 +254,16 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-            <p className="text-xs text-muted">L'impression navigateur/PDF est le mode fiable sur tous les postes. Les jobs sont historisés pour éviter les doubles impressions.</p>
+            <p className="text-xs text-muted">Mode recommandé: impression navigateur (sans pop-up). PDF/fenêtre = secours.</p>
             <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={handleOpenPrintWindow} disabled={busy !== null}>
+                <Printer className="h-4 w-4" />Fenêtre d'impression
+              </Button>
               <Button type="button" variant="outline" onClick={handlePdf} disabled={busy !== null}>
                 {busy === "pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}PDF
               </Button>
               <Button type="button" onClick={handleBrowserPrint} disabled={busy !== null}>
-                {busy === "print" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Imprimer (navigateur)
+                {busy === "print" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Imprimer
               </Button>
             </div>
           </div>
