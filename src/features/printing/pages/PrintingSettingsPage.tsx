@@ -138,7 +138,7 @@ export function PrintingSettingsPage() {
     const result = await printInvoiceInBrowser(payload);
     if (result.ok) setNotice("Page de test envoyée à la boîte de dialogue d'impression.");
     else if (result.code === "POPUP_BLOCKED") setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups ou réessayez.");
-    else setError(`Impossible de lancer l'impression: ${result.message}`);
+    else setError(`Impossible de lancer l'impression : ${result.message}`);
   };
 
   const saveSettings = async () => {
@@ -251,9 +251,14 @@ export function PrintingSettingsPage() {
                   </Select>
                 </label>
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Format papier</span>
-                  <Select value={settings.paper_format} onChange={(e) => setSettings({ ...settings, paper_format: e.target.value as PaperFormat })}>
+                  <Select value={settings.paper_format} onChange={(e) => {
+                    const next = e.target.value as PaperFormat;
+                    const isThermal = next === "THERMAL_58" || next === "THERMAL_80";
+                    setSettings({ ...settings, paper_format: next, margin_mm: isThermal ? Math.min(settings.margin_mm, 3) : settings.margin_mm, font_size: isThermal ? Math.min(Math.max(settings.font_size, 9), 10) : settings.font_size });
+                  }}>
                     {PAPER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </Select>
+                  {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80") && <span className="mt-1 block text-xs text-muted">Pour Xprinter : ?chelle 100%, marges aucune, papier rouleau {settings.paper_format === "THERMAL_58" ? "58mm" : "80mm"}.</span>}
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -268,7 +273,7 @@ export function PrintingSettingsPage() {
               <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Pied de page</span><Input value={settings.footer_text} onChange={(e)=>setSettings({...settings, footer_text:e.target.value})} /></label>
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Taille police</span><Input type="number" min={8} max={18} value={settings.font_size} onChange={(e)=>setSettings({...settings, font_size:Number(e.target.value)})} /></label>
-                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marge (mm)</span><Input type="number" min={0} max={30} value={settings.margin_mm} onChange={(e)=>setSettings({...settings, margin_mm:Number(e.target.value)})} /></label>
+                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marge (mm)</span><Input type="number" min={0} max={30} value={settings.margin_mm} onChange={(e)=>setSettings({...settings, margin_mm:Number(e.target.value)})} /><span className="mt-1 block text-xs text-muted">Thermique: 0?2 mm recommand? (limit? automatiquement).</span></label>
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Copies</span><Input type="number" min={1} max={10} value={settings.copies} onChange={(e)=>setSettings({...settings, copies:Number(e.target.value)})} /></label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
