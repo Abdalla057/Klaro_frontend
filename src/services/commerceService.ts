@@ -318,22 +318,28 @@ export async function telechargerFacturePdf(id: number): Promise<Blob> {
 }
 
 export async function ouvrirFacturePdf(id: number): Promise<void> {
+  // Open synchronously to preserve user gesture; never use "noopener,noreferrer" feature string
+  // because some browsers return null even when a tab opens.
   const fenetre = window.open("about:blank", "_blank");
-  if (fenetre) {
-    fenetre.opener = null;
-    fenetre.document.title = "Facture";
-  }
+  if (fenetre) fenetre.opener = null;
   try {
     const blob = await telechargerFacturePdf(id);
     const url = URL.createObjectURL(blob);
     if (fenetre) {
       fenetre.location.href = url;
     } else {
-      window.open(url, "_blank", "noopener,noreferrer");
+      // Fallback: trigger download/open via anchor (no popup dependency).
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch (erreur) {
-    fenetre?.close();
+    try { fenetre?.close(); } catch { /* ignore */ }
     throw erreur;
   }
 }
