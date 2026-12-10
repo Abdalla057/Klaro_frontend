@@ -25,18 +25,18 @@ function paperCss(format: PaperFormat, widthMm: number, marginMm: number): strin
   if (format === "A4") return `@page { size: A4 portrait; margin: ${Math.max(marginMm, 8)}mm; } html,body{width:auto;max-width:100%;}`;
   if (format === "A5") return `@page { size: A5 portrait; margin: ${Math.max(marginMm, 6)}mm; } html,body{width:auto;max-width:100%;}`;
   const w = widthMm || (format === "THERMAL_58" ? 58 : 80);
-  // Keep margins small so price column survives real printer non-printable areas.
-  const cap = format === "THERMAL_58" ? 2 : 3;
-  const m = Math.min(Math.max(marginMm, 0), cap);
-  // Thermal: fixed page width, zero @page margin, padding inside body to avoid driver margin conflicts.
-  // Use width:100% (not fixed mm) so content respects the printable area; max-width caps to paper.
-  return `@page { size: ${w}mm auto; margin: 0; } html{margin:0;padding:0;width:${w}mm;max-width:100%;} body{margin:0;padding:${m}mm;width:100%;max-width:${w}mm;box-sizing:border-box;overflow:visible;}`;
+  // Thermal printers have non-printable side margins (80mm roll -> ~72mm printable, 58mm -> ~48mm).
+  // Use a conservative printable width so the amount column is never physically clipped.
+  const printable = format === "THERMAL_58" ? 48 : 72;
+  const m = Math.min(Math.max(marginMm, 0), format === "THERMAL_58" ? 1.5 : 2);
+  return `@page { size: ${w}mm auto; margin: 0; }
+    html,body{margin:0;padding:0;width:100%;max-width:100%;overflow-x:hidden;}
+    body{margin:0 auto;padding:${m}mm;width:${printable}mm;max-width:100%;box-sizing:border-box;overflow-x:hidden;}`;
 }
 
 export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   const r = payload.rendering;
   const isThermal = r.paper_format === "THERMAL_58" || r.paper_format === "THERMAL_80";
-  const isNarrow = r.paper_format === "THERMAL_58";
   const currency = payload.currency || "XOF";
   const logo = r.show_logo && payload.seller.logo_url
     ? `<img src="${esc(payload.seller.logo_url)}" alt="Logo" style="max-height:${isThermal ? 30 : 56}px;max-width:100%;object-fit:contain;" />`
@@ -73,7 +73,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   ${paperCss(r.paper_format, r.paper_width_mm, r.margin_mm)}
   :root { --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --accent:${esc(r.accent_color || "#16A34A")}; --header:${esc(r.header_color || "#0f172a")}; }
   *{box-sizing:border-box}
-  html,body{margin:0;color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:${isThermal ? Math.min(Math.max(r.font_size || 9.5, 8.5), 10.5) : Math.min(Math.max(r.font_size || 11, 9), 14)}px;line-height:${isThermal ? Math.min(Math.max(Number(r.line_spacing || 1.25), 1.1), 1.4) : Math.min(Math.max(Number(r.line_spacing || 1.35), 1.1), 1.8)};-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  html,body{margin:0;color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:${isThermal ? Math.min(Math.max(r.font_size || 9, 8.5), 10) : Math.min(Math.max(r.font_size || 11, 9), 14)}px;line-height:${isThermal ? Math.min(Math.max(Number(r.line_spacing || 1.2), 1.1), 1.35) : Math.min(Math.max(Number(r.line_spacing || 1.35), 1.1), 1.8)};-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   body{overflow-wrap:break-word;word-break:break-word;}
   img{max-width:100%;height:auto;}
   .muted{color:var(--muted)} .small{font-size:0.86em}
@@ -85,13 +85,13 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   .block{border:${isThermal ? "0" : "1px solid var(--line)"};border-top:${isThermal ? "1px dashed #94a3b8" : "1px solid var(--line)"};padding:${isThermal ? "4px 0" : "8px"};margin:${isThermal ? "4px 0" : "8px 0"};${isThermal ? "" : "border-radius:6px;background:#fff;"}}
   .grid2{display:grid;grid-template-columns:${isThermal ? "1fr" : "1fr 1fr"};gap:8px}
   .label{font-size:.78em;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
-  table.items{width:100%;border-collapse:collapse;table-layout:${isThermal ? "fixed" : "fixed"}}
-  .items th,.items td{padding:${isThermal ? "3px 0" : "6px 4px"};vertical-align:top}
+  table.items{width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed}
+  .items th,.items td{padding:${isThermal ? "2px 0" : "6px 4px"};vertical-align:top}
   .items th{text-align:left;font-size:.76em;color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--line);font-weight:700;white-space:${isThermal ? "normal" : "nowrap"}}
   .items td{border-bottom:${isThermal ? "1px dashed #e2e8f0" : "1px solid #f1f5f9"}}
   .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .col-name{width:${isThermal ? (isNarrow ? "56%" : "62%") : "auto"};overflow-wrap:anywhere;word-break:break-word;padding-right:${isThermal ? "1.5mm" : "6px"};}
-  .col-total{width:${isThermal ? (isNarrow ? "44%" : "38%") : "auto"};text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;padding-left:0.5mm;}
+  .col-name{width:${isThermal ? "58%" : "auto"};overflow-wrap:anywhere;word-break:break-word;padding-right:${isThermal ? "1mm" : "6px"};}
+  .col-total{width:${isThermal ? "42%" : "auto"};text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;padding-left:0;letter-spacing:-0.15px;font-size:${isThermal ? "0.96em" : "1em"};}
   .col-unit{width:${isThermal ? "auto" : "10%"};white-space:nowrap}
   .col-qty{width:${isThermal ? "auto" : "8%"}}
   .col-price{width:${isThermal ? "auto" : "16%"}}
@@ -100,7 +100,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   .name{font-weight:400;line-height:1.2}
   .line-meta{margin-top:1px;line-height:1.2}
   .line-desc{margin-top:1px}
-  .totals{margin-top:${isThermal ? 4 : 8}px;margin-left:auto;width:${isThermal ? "100%" : "min(320px,100%)"}}
+  .totals{margin-top:${isThermal ? 4 : 8}px;margin-left:auto;width:100%;max-width:100%;}
   .totals-row{display:flex;justify-content:space-between;gap:8px;padding:2px 0;align-items:baseline}
   .totals-row > span:first-child{flex:1 1 auto;min-width:0;padding-right:4px}
   .totals-row > span:last-child,.totals-row > strong:last-child{flex:0 0 auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
