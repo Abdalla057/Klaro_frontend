@@ -122,6 +122,12 @@ export function PrintingSettingsPage() {
     setError(null);
     setNotice(null);
     const now = new Date().toISOString();
+    const defaultPrinter = printers.find((p) => p.id === settings.default_printer) || printers.find((p) => p.is_default) || printers[0] || null;
+    const profileWidth = defaultPrinter?.paper_width_mm;
+    const testPaperWidth = profileWidth === 58 || profileWidth === 80
+      ? profileWidth
+      : (PAPER_OPTIONS.find((x) => x.value === settings.paper_format)?.width ?? 80);
+    const testPaperFormat: PaperFormat = testPaperWidth === 58 ? "THERMAL_58" : testPaperWidth === 80 ? "THERMAL_80" : settings.paper_format;
     const payload = {
       document_type: "INVOICE" as const,
       document_id: 0,
@@ -136,7 +142,7 @@ export function PrintingSettingsPage() {
       ],
       totals: { total: "17500000", paid: "5000000", paid_at_issue: "5000000", remaining: "12500000", remaining_at_issue: "12500000", status: "Partiellement payée", payment_modes: ["ESPECES", "WAVE"] },
       meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: false },
-      rendering: { paper_format: settings.paper_format, paper_width_mm: (PAPER_OPTIONS.find(x=>x.value===settings.paper_format)?.width ?? 80), margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_footer_message: settings.show_footer_message, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
+      rendering: { paper_format: testPaperFormat, paper_width_mm: testPaperWidth, margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_footer_message: settings.show_footer_message, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
     };
     const result = await printInvoiceInBrowser(payload);
     if (result.ok) setNotice("Page de test envoyée à la boîte de dialogue d'impression.");

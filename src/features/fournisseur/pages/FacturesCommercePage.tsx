@@ -214,7 +214,7 @@ export function FacturesCommercePage() {
                         </Button>
                         <Button type="button" variant="ghost" size="sm" disabled={pdfLoadingId === facture.id} onClick={() => handleOpenPdf(facture)}>
                           <FileText className="h-4 w-4" />
-                          {pdfLoadingId === facture.id ? "..." : "PDF"}
+                          {pdfLoadingId === facture.id ? "..." : "PDF A4"}
                         </Button>
                         {facture.lien_public && (
                           <Button type="button" variant="ghost" size="sm" onClick={() => window.open(facture.lien_public, "_blank", "noopener,noreferrer")}>
@@ -342,7 +342,7 @@ export function FacturesCommercePage() {
               )}
               <Button type="button" variant="outline" onClick={() => handleOpenPdf(detailFacture)} disabled={pdfLoadingId === detailFacture.id}>
                 <FileText className="h-4 w-4" />
-                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF"}
+                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF A4"}
               </Button>
               <Button type="button" onClick={() => { const id = detailFacture.id; setDetailFacture(null); setPrintFactureId(id); }}>
                 <Printer className="h-4 w-4" />

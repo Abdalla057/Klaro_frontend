@@ -64,7 +64,18 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     [context, printerId],
   );
 
-  const html = useMemo(() => (context ? renderInvoiceHtml(context.payload) : ""), [context]);
+  const effectivePayload = useMemo(() => {
+    if (!context) return null;
+    const payload = { ...context.payload, rendering: { ...context.payload.rendering } };
+    const printerWidth = Number(selectedPrinter?.paper_width_mm) || 0;
+    if (printerWidth === 58 || printerWidth === 80) {
+      payload.rendering.paper_format = printerWidth === 58 ? "THERMAL_58" : "THERMAL_80";
+      payload.rendering.paper_width_mm = printerWidth;
+    }
+    return payload;
+  }, [context, selectedPrinter]);
+
+  const html = useMemo(() => (effectivePayload ? renderInvoiceHtml(effectivePayload) : ""), [effectivePayload]);
 
   const makeRequestId = () => {
     if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -94,12 +105,12 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   };
 
   const handleBrowserPrint = async () => {
-    if (!context || !factureId) return;
+    if (!context || !factureId || !effectivePayload) return;
     setBusy("print");
     setError(null);
     setNotice(null);
     try {
-      const exec = await executePrint({ payload: context.payload, printer: selectedPrinter, userGesture: true });
+      const exec = await executePrint({ payload: effectivePayload, printer: selectedPrinter, userGesture: true });
       const result = exec.result;
       if (!result.ok) {
         void recordJob("FAILED", result.message);
@@ -118,10 +129,10 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   };
 
   const handleOpenPrintWindow = () => {
-    if (!context || !factureId) return;
+    if (!context || !factureId || !effectivePayload) return;
     setError(null);
     setNotice(null);
-    const result = executeManualPrintWindow(context.payload);
+    const result = executeManualPrintWindow(effectivePayload);
     if (!result.ok) {
       void recordJob("FAILED", result.message);
       setError(`Impossible d'ouvrir la fenêtre d'impression: ${result.message}`);
@@ -180,8 +191,9 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   };
 
   const deviceId = getPrintManagerDeviceInfo().deviceId;
-  const fmt = context?.settings.paper_format;
+  const fmt = effectivePayload?.rendering.paper_format ?? context?.settings.paper_format;
   const isThermal = fmt === "THERMAL_58" || fmt === "THERMAL_80";
+  const paperWidthMm = effectivePayload?.rendering.paper_width_mm || 80;
 
   return (
     <Modal open={open} onClose={onClose} title="Imprimer la facture" description={context?.payload.number ? `Facture ${context.payload.number}` : "Aperçu avant impression"} size="xl">
@@ -196,14 +208,14 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
               <div className="rounded-xl border border-border bg-surface p-3 text-xs text-muted space-y-1">
                 <p className="font-medium text-ink">Avant impression (confirmation)</p>
                 <p>Document: <span className="text-ink">{context.payload.number}</span></p>
-                <p>Format: <span className="text-ink">{context.settings.paper_format}{context.settings.paper_format.includes("THERMAL") ? ` (${context.payload.rendering.paper_width_mm}mm)` : ""}</span></p>
+                <p>Format: <span className="text-ink">{fmt}{fmt?.includes("THERMAL") ? ` (${paperWidthMm}mm)` : ""}</span></p>
                 <p>Copies: <span className="text-ink">{context.settings.copies}</span></p>
                 <p>Marge: <span className="text-ink">{context.settings.margin_mm} mm</span></p>
               </div>
 
               <Alert variant="info" title={isThermal ? "Xprinter (ticket thermique)" : "Impression A4/A5"}>
                 {isThermal
-                  ? "Dans la boîte de dialogue: choisissez l'imprimante Xprinter, taille papier 80mm/58mm (Roll Paper), marges Aucune, échelle 100% (désactiver « Ajuster à la page »)."
+                  ? "Dans la boîte de dialogue: choisissez l'imprimante Xprinter, taille papier 58mm/80mm (Roll Paper), marges Aucune, échelle 100% (désactiver « Ajuster à la page »). N'utilisez pas le PDF A4 pour un ticket thermique."
                   : "Dans la boîte de dialogue: choisissez l'imprimante, format A4/A5, échelle 100%."}
               </Alert>
 
@@ -236,10 +248,10 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
             <div className="rounded-xl border border-border bg-white overflow-hidden">
               <div className="border-b border-border px-3 py-2 text-xs text-muted flex items-center justify-between">
                 <span>Aperçu (rendu imprimable)</span>
-                <span>{context.payload.number} · {context.settings.paper_format}</span>
+                <span>{context.payload.number} · {fmt}</span>
               </div>
               <div className="bg-slate-100 p-3 overflow-auto max-h-[65vh]">
-                <iframe title="Aperçu facture" srcDoc={html} className="mx-auto w-full bg-white shadow-sm" style={{ height: isThermal ? "70vh" : "75vh", maxWidth: isThermal ? `${Math.max(220, (context.payload.rendering.paper_width_mm || 80) * 4)}px` : "100%" }} />
+                <iframe title="Aperçu facture" srcDoc={html} className="mx-auto w-full bg-white shadow-sm" style={{ height: isThermal ? "70vh" : "75vh", maxWidth: isThermal ? `${Math.max(220, paperWidthMm * 4)}px` : "100%" }} />
               </div>
             </div>
           </div>
@@ -250,9 +262,11 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
               <Button type="button" variant="outline" onClick={handleOpenPrintWindow} disabled={busy !== null}>
                 <Printer className="h-4 w-4" />Fenêtre d'impression
               </Button>
-              <Button type="button" variant="outline" onClick={handlePdf} disabled={busy !== null}>
-                {busy === "pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}PDF
-              </Button>
+              {!isThermal && (
+                <Button type="button" variant="outline" onClick={handlePdf} disabled={busy !== null}>
+                  {busy === "pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}PDF A4/A5
+                </Button>
+              )}
               <Button type="button" onClick={handleBrowserPrint} disabled={busy !== null}>
                 {busy === "print" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Imprimer
               </Button>

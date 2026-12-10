@@ -48,22 +48,28 @@ function thermalLayout(payload: InvoicePrintPayload): ThermalLayout {
   const r = payload.rendering;
   const hint = Number(r.paper_width_mm) || 0;
   const paperWidth = r.paper_format === "THERMAL_58" || hint === 58 ? 58 : 80;
-  const printableWidth = paperWidth === 58 ? 48 : 72;
-  const padding = clamp(Number(r.margin_mm) || 0, 0, paperWidth === 58 ? 1.2 : 1.5);
+  const printableWidth = paperWidth === 58 ? 46 : 70;
+  const padding = clamp(Number(r.margin_mm) || 0, 0, paperWidth === 58 ? 1 : 1.5);
   const contentWidth = printableWidth - padding * 2;
-  const requestedFont = Number(r.font_size) || (paperWidth === 58 ? 8.5 : 9);
+  const requestedFont = Number(r.font_size) || (paperWidth === 58 ? 7.8 : 8.6);
   const baseFont = paperWidth === 58
-    ? clamp(requestedFont, 8, 9)
-    : clamp(requestedFont, 8.5, 9.5);
+    ? clamp(requestedFont, 7.2, 8.2)
+    : clamp(requestedFont, 7.8, 9);
   const currency = payload.currency || "XOF";
   const maxAmountLength = Math.max(
     10,
     ...payload.lines.map((line) => money(line.total, currency).length),
+    money(payload.totals.total, currency).length,
+    money(payload.totals.paid, currency).length,
+    money(payload.totals.remaining, currency).length,
   );
-  const amountWidth = paperWidth === 58
-    ? clamp(maxAmountLength * 1.24 + 2.6, 16, 23)
-    : clamp(maxAmountLength * 1.32 + 2.8, 19, 27);
-  const nameWidth = Math.max(12, contentWidth - amountWidth);
+  const charMm = baseFont * 0.3528 * 0.52;
+  const amountWidth = clamp(
+    maxAmountLength * charMm + 2.5,
+    paperWidth === 58 ? 17 : 20,
+    paperWidth === 58 ? 22 : 28,
+  );
+  const nameWidth = Math.max(10, contentWidth - amountWidth);
   return { paperWidth, printableWidth, padding, baseFont, nameWidth, amountWidth };
 }
 
@@ -132,12 +138,12 @@ function thermalCss(layout: ThermalLayout): string {
   .muted { color: #000; }
   .small { font-size: 0.84em; }
   .seller { text-align: center; margin: 0 0 1.2mm; }
-  .seller .brand { font-size: 1.12em; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; word-break: break-word; }
+  .seller .brand { font-size: 1em; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; word-break: break-word; }
   .seller .line { font-size: 0.84em; line-height: 1.2; overflow-wrap: anywhere; word-break: break-word; }
   .sep { border-top: 1px dashed #000; margin: 1.2mm 0; }
   .doc-head { text-align: center; }
-  .doc-title { font-size: 1em; font-weight: 700; letter-spacing: .02em; }
-  .doc-number { font-size: 0.95em; font-weight: 700; margin-top: 0.4mm; overflow-wrap: anywhere; word-break: break-word; }
+  .doc-title { font-size: 0.95em; font-weight: 700; letter-spacing: .02em; }
+  .doc-number { font-size: 0.9em; font-weight: 700; margin-top: 0.4mm; overflow-wrap: anywhere; word-break: break-word; }
   .doc-date { font-size: 0.84em; margin-top: 0.3mm; }
   .client { margin: 1mm 0; }
   .label { font-size: 0.72em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
@@ -145,26 +151,26 @@ function thermalCss(layout: ThermalLayout): string {
   .client-line { font-size: 0.84em; line-height: 1.2; overflow-wrap: anywhere; word-break: break-word; }
   table.items { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
   .items th, .items td { padding: 1mm 0; vertical-align: top; }
-  .items th { font-size: 0.74em; font-weight: 700; text-transform: uppercase; text-align: left; border-bottom: 1px dashed #000; white-space: nowrap; }
+  .items th { font-size: 0.7em; font-weight: 700; text-transform: uppercase; text-align: left; border-bottom: 1px dashed #000; white-space: nowrap; }
   .items th.col-total { text-align: right; }
   .items td { border-bottom: 1px dashed #000; }
   .items tr { break-inside: avoid; page-break-inside: avoid; }
-  .col-name { width: ${layout.nameWidth}mm; padding-right: 1.2mm !important; }
-  .col-total { width: ${layout.amountWidth}mm; text-align: right; padding-left: 0.6mm !important; }
-  .name { font-size: 1em; font-weight: 600; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
-  .line-desc { font-size: 0.84em; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
-  .line-meta { font-size: 0.82em; line-height: 1.18; margin-top: 0.3mm; overflow-wrap: anywhere; word-break: break-word; }
-  .amt { display: inline-block; white-space: nowrap; word-break: keep-all; overflow-wrap: normal; font-variant-numeric: tabular-nums; font-weight: 700; }
-  .amt .cur { font-size: 0.8em; font-weight: 400; }
+  .col-name { width: ${layout.nameWidth}mm; padding-right: 0.8mm !important; }
+  .col-total { width: ${layout.amountWidth}mm; text-align: right; padding-left: 0.8mm !important; }
+  .name { font-size: 0.94em; font-weight: 600; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
+  .line-desc { font-size: 0.8em; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
+  .line-meta { font-size: 0.78em; line-height: 1.18; margin-top: 0.3mm; overflow-wrap: anywhere; word-break: break-word; }
+  .amt { display: inline-block; max-width: 100%; white-space: nowrap; word-break: keep-all; overflow-wrap: normal; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .amt .cur { font-size: 0.74em; font-weight: 400; }
   .totals { margin-top: 1.5mm; }
-  .totals-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5mm; padding: 0.5mm 0; }
-  .totals-row .t-label { flex: 1 1 auto; min-width: 0; font-size: 0.9em; }
-  .totals-row .t-value { flex: 0 0 auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .totals-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1mm; padding: 0.5mm 0; }
+  .totals-row .t-label { flex: 1 1 auto; min-width: 0; font-size: 0.82em; }
+  .totals-row .t-value { flex: 0 1 auto; max-width: 62%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .totals-row.grand { border-top: 1px dashed #000; margin-top: 1mm; padding-top: 1mm; font-weight: 700; }
-  .totals-row.grand .t-label { font-size: 1em; }
-  .totals-row.payments { display: block; font-size: 0.84em; }
+  .totals-row.grand .t-label { font-size: 0.9em; }
+  .totals-row.payments { display: block; font-size: 0.8em; }
   .totals-row.payments .t-value { display: block; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
-  .footer { margin-top: 2mm; padding-top: 1.5mm; border-top: 1px dashed #000; text-align: center; font-size: 0.86em; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
+  .footer { margin-top: 2mm; padding-top: 1.5mm; border-top: 1px dashed #000; text-align: center; font-size: 0.8em; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
   .footer .ref { margin-top: 0.6mm; font-size: 0.9em; }
   .tail-space { height: 7mm; }
   @media print {

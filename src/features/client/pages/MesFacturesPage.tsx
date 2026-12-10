@@ -203,7 +203,7 @@ export function MesFacturesPage() {
                         </Button>
                         <Button type="button" variant="ghost" size="sm" disabled={pdfLoadingId === facture.id} onClick={() => handleOpenPdf(facture)}>
                           <FileText className="h-4 w-4" />
-                          {pdfLoadingId === facture.id ? "..." : "PDF"}
+                          {pdfLoadingId === facture.id ? "..." : "PDF A4"}
                         </Button>
                       </div>
                     </td>
@@ -311,7 +311,7 @@ export function MesFacturesPage() {
             <div className="flex justify-end gap-2 border-t border-border pt-4">
               <Button type="button" variant="outline" onClick={() => handleOpenPdf(detailFacture)} disabled={pdfLoadingId === detailFacture.id}>
                 <FileText className="h-4 w-4" />
-                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF"}
+                {pdfLoadingId === detailFacture.id ? "Ouverture..." : "Ouvrir PDF A4"}
               </Button>
               <Button type="button" onClick={() => { const id = detailFacture.id; setDetailFacture(null); setPrintFactureId(id); }}>
                 <Printer className="h-4 w-4" />
