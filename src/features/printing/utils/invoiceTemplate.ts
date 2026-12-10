@@ -27,8 +27,8 @@ function paperCss(format: PaperFormat, widthMm: number, marginMm: number): strin
   const w = widthMm || (format === "THERMAL_58" ? 58 : 80);
   // Thermal printers have non-printable side margins (80mm roll -> ~72mm printable, 58mm -> ~48mm).
   // Use a conservative printable width so the amount column is never physically clipped.
-  const printable = format === "THERMAL_58" ? 48 : 72;
-  const m = Math.min(Math.max(marginMm, 0), format === "THERMAL_58" ? 1.5 : 2);
+  const printable = format === "THERMAL_58" ? 46 : 68;
+  const m = Math.min(Math.max(marginMm, 0), format === "THERMAL_58" ? 1 : 1.5);
   return `@page { size: ${w}mm auto; margin: 0; }
     html,body{margin:0;padding:0;width:100%;max-width:100%;overflow-x:hidden;}
     body{margin:0 auto;padding:${m}mm;width:${printable}mm;max-width:100%;box-sizing:border-box;overflow-x:hidden;}`;
@@ -73,13 +73,13 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   ${paperCss(r.paper_format, r.paper_width_mm, r.margin_mm)}
   :root { --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --accent:${esc(r.accent_color || "#16A34A")}; --header:${esc(r.header_color || "#0f172a")}; }
   *{box-sizing:border-box}
-  html,body{margin:0;color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:${isThermal ? Math.min(Math.max(r.font_size || 9, 8.5), 10) : Math.min(Math.max(r.font_size || 11, 9), 14)}px;line-height:${isThermal ? Math.min(Math.max(Number(r.line_spacing || 1.2), 1.1), 1.35) : Math.min(Math.max(Number(r.line_spacing || 1.35), 1.1), 1.8)};-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  html,body{margin:0;color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:${isThermal ? Math.min(Math.max(r.font_size || 8.5, 8), 9.5) : Math.min(Math.max(r.font_size || 11, 9), 14)}px;line-height:${isThermal ? Math.min(Math.max(Number(r.line_spacing || 1.15), 1.05), 1.3) : Math.min(Math.max(Number(r.line_spacing || 1.35), 1.1), 1.8)};-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   body{overflow-wrap:break-word;word-break:break-word;}
   img{max-width:100%;height:auto;}
   .muted{color:var(--muted)} .small{font-size:0.86em}
   .top{display:flex;justify-content:space-between;gap:${isThermal ? 4 : 8}px;align-items:flex-start;margin-bottom:${isThermal ? 4 : 10}px;${isThermal ? "flex-direction:column;" : ""}}
-  .brand{font-weight:700;font-size:${isThermal ? 1.02 : 1.2}em;color:var(--header);line-height:1.2}
-  .doc-title{font-weight:700;font-size:${isThermal ? 1.05 : 1.35}em;color:var(--header);letter-spacing:.01em}
+  .brand{font-weight:700;font-size:${isThermal ? 1.0 : 1.2}em;color:var(--header);line-height:1.2}
+  .doc-title{font-weight:700;font-size:${isThermal ? 1.0 : 1.35}em;color:var(--header);letter-spacing:.01em}
   .meta{margin-top:2px}
   .doc-meta{${isThermal ? "text-align:left;width:100%;" : "text-align:right;"}}
   .block{border:${isThermal ? "0" : "1px solid var(--line)"};border-top:${isThermal ? "1px dashed #94a3b8" : "1px solid var(--line)"};padding:${isThermal ? "4px 0" : "8px"};margin:${isThermal ? "4px 0" : "8px 0"};${isThermal ? "" : "border-radius:6px;background:#fff;"}}
@@ -87,18 +87,18 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   .label{font-size:.78em;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
   table.items{width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed}
   .items th,.items td{padding:${isThermal ? "2px 0" : "6px 4px"};vertical-align:top}
-  .items th{text-align:left;font-size:.76em;color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--line);font-weight:700;white-space:${isThermal ? "normal" : "nowrap"}}
+  .items th{text-align:left;font-size:${isThermal ? ".72em" : ".76em"};color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--line);font-weight:700;white-space:${isThermal ? "normal" : "nowrap"}}
   .items td{border-bottom:${isThermal ? "1px dashed #e2e8f0" : "1px solid #f1f5f9"}}
   .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .col-name{width:${isThermal ? "58%" : "auto"};overflow-wrap:anywhere;word-break:break-word;padding-right:${isThermal ? "1mm" : "6px"};}
-  .col-total{width:${isThermal ? "42%" : "auto"};text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;padding-left:0;letter-spacing:-0.15px;font-size:${isThermal ? "0.96em" : "1em"};}
+  .col-name{width:${isThermal ? "54%" : "auto"};overflow-wrap:anywhere;word-break:break-word;padding-right:${isThermal ? "1mm" : "6px"};}
+  .col-total{width:${isThermal ? "46%" : "auto"};text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;padding-left:0;letter-spacing:-0.2px;font-size:${isThermal ? "0.95em" : "1em"};}
   .col-unit{width:${isThermal ? "auto" : "10%"};white-space:nowrap}
   .col-qty{width:${isThermal ? "auto" : "8%"}}
   .col-price{width:${isThermal ? "auto" : "16%"}}
   .col-discount{width:${isThermal ? "auto" : "14%"}}
   .col-total-std{width:${isThermal ? "auto" : "16%"};font-weight:600}
-  .name{font-weight:400;line-height:1.2}
-  .line-meta{margin-top:1px;line-height:1.2}
+  .name{font-weight:400;line-height:1.15;font-size:${isThermal ? "0.95em" : "1em"}}
+  .line-meta{margin-top:1px;line-height:1.15;font-size:${isThermal ? "0.84em" : "0.86em"}}
   .line-desc{margin-top:1px}
   .totals{margin-top:${isThermal ? 4 : 8}px;margin-left:auto;width:100%;max-width:100%;}
   .totals-row{display:flex;justify-content:space-between;gap:8px;padding:2px 0;align-items:baseline}
