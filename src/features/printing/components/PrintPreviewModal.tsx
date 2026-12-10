@@ -40,20 +40,23 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   useEffect(() => {
     if (!open || !factureId) return;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-    setLastJob(null);
-    getInvoicePrintContext(factureId)
-      .then((data) => {
-        if (cancelled) return;
-        setContext(data);
-        const def = data.settings.default_printer || data.printers.find((p) => p.is_default)?.id || data.printers[0]?.id || null;
-        setPrinterId(def ? String(def) : "");
-      })
-      .catch((e) => { if (!cancelled) setError(getApiError(e).message); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setLoading(true);
+      setError(null);
+      setNotice(null);
+      setLastJob(null);
+      getInvoicePrintContext(factureId)
+        .then((data) => {
+          if (cancelled) return;
+          setContext(data);
+          const def = data.settings.default_printer || data.printers.find((p) => p.is_default)?.id || data.printers[0]?.id || null;
+          setPrinterId(def ? String(def) : "");
+        })
+        .catch((e) => { if (!cancelled) setError(getApiError(e).message); })
+        .finally(() => { if (!cancelled) setLoading(false); });
+    }, 0);
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [open, factureId]);
 
   const selectedPrinter = useMemo(

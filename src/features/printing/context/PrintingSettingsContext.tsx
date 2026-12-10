@@ -16,11 +16,15 @@ export function PrintingSettingsProvider({ children }: { children: React.ReactNo
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void refresh(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [refresh]);
   const value = useMemo(() => ({ settings, loading, refresh }), [settings, loading, refresh]);
   return <PrintingSettingsContext.Provider value={value}>{children}</PrintingSettingsContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function usePrintingSettings() {
   const ctx = useContext(PrintingSettingsContext);
   if (!ctx) throw new Error("usePrintingSettings must be used within PrintingSettingsProvider");

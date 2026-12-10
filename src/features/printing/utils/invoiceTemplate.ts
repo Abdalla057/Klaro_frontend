@@ -8,151 +8,394 @@ function esc(value: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function formatNumber(value: string | number): string {
+  const n = Number(value || 0);
+  if (!Number.isFinite(n)) return "0";
+  return n.toLocaleString("fr-FR").replace(/\u202f/g, "\u00a0");
+}
+
 function money(value: string | number, currency: string): string {
   const n = Number(value || 0);
   if (!Number.isFinite(n)) return `0 ${currency}`;
-  return `${n.toLocaleString("fr-FR")} ${currency}`;
+  return `${formatNumber(n)} ${currency}`;
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "-";
+function formatDateParts(iso: string | null): { date: string; time: string; full: string } {
+  if (!iso) return { date: "-", time: "", full: "-" };
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("fr-FR");
+  if (Number.isNaN(d.getTime())) return { date: iso, time: "", full: iso };
+  return {
+    date: d.toLocaleDateString("fr-FR"),
+    time: d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }),
+    full: d.toLocaleString("fr-FR"),
+  };
 }
 
-function paperCss(format: PaperFormat, widthMm: number, marginMm: number): string {
-  if (format === "A4") return `@page { size: A4 portrait; margin: ${Math.max(marginMm, 8)}mm; } html,body{width:auto;max-width:100%;}`;
-  if (format === "A5") return `@page { size: A5 portrait; margin: ${Math.max(marginMm, 6)}mm; } html,body{width:auto;max-width:100%;}`;
-  const w = widthMm || (format === "THERMAL_58" ? 58 : 80);
-  // Thermal printers have non-printable side margins (80mm roll -> ~72mm printable, 58mm -> ~48mm).
-  // Use a conservative printable width so the amount column is never physically clipped.
-  const printable = format === "THERMAL_58" ? 46 : 68;
-  const m = Math.min(Math.max(marginMm, 0), format === "THERMAL_58" ? 1 : 1.5);
-  return `@page { size: ${w}mm auto; margin: 0; }
-    html,body{margin:0;padding:0;width:100%;max-width:100%;overflow-x:hidden;}
-    body{margin:0 auto;padding:${m}mm;width:${printable}mm;max-width:100%;box-sizing:border-box;overflow-x:hidden;}`;
+type ThermalLayout = {
+  paperWidth: number;
+  printableWidth: number;
+  padding: number;
+  baseFont: number;
+  nameWidth: number;
+  amountWidth: number;
+};
+
+function thermalLayout(payload: InvoicePrintPayload): ThermalLayout {
+  const r = payload.rendering;
+  const hint = Number(r.paper_width_mm) || 0;
+  const paperWidth = r.paper_format === "THERMAL_58" || hint === 58 ? 58 : 80;
+  const printableWidth = paperWidth === 58 ? 48 : 72;
+  const padding = clamp(Number(r.margin_mm) || 0, 0, paperWidth === 58 ? 1.2 : 1.5);
+  const contentWidth = printableWidth - padding * 2;
+  const requestedFont = Number(r.font_size) || (paperWidth === 58 ? 8.5 : 9);
+  const baseFont = paperWidth === 58
+    ? clamp(requestedFont, 8, 9)
+    : clamp(requestedFont, 8.5, 9.5);
+  const currency = payload.currency || "XOF";
+  const maxAmountLength = Math.max(
+    10,
+    ...payload.lines.map((line) => money(line.total, currency).length),
+  );
+  const amountWidth = paperWidth === 58
+    ? clamp(maxAmountLength * 1.24 + 2.6, 16, 23)
+    : clamp(maxAmountLength * 1.32 + 2.8, 19, 27);
+  const nameWidth = Math.max(12, contentWidth - amountWidth);
+  return { paperWidth, printableWidth, padding, baseFont, nameWidth, amountWidth };
+}
+
+function estimateThermalHeight(payload: InvoicePrintPayload, layout: ThermalLayout): number {
+  const pxToMm = 25.4 / 96;
+  const base = layout.baseFont;
+  const line = base * 1.22 * pxToMm;
+  const small = base * 0.84 * 1.2 * pxToMm;
+  const currency = payload.currency || "XOF";
+  const charsPerLine = Math.max(8, Math.floor(layout.nameWidth / (base * 0.5 * pxToMm)));
+  const sellerLines = [
+    payload.seller.address,
+    payload.seller.phone,
+    payload.seller.email,
+    payload.rendering.show_tax_id ? payload.seller.tax_id : "",
+  ].filter(Boolean).length;
+  let height = 3;
+  if (payload.rendering.show_logo && payload.seller.logo_url) height += 14;
+  height += line * 1.12 + 1;
+  height += sellerLines * small;
+  height += 2.4;
+  height += line + line + small;
+  height += 2.4;
+  height += 3 + line + small * 2;
+  height += 2.4;
+  height += small + 1;
+  for (const item of payload.lines) {
+    const nameLines = Math.max(1, Math.ceil((item.name || "").length / charsPerLine));
+    const descLines = item.description && item.description !== item.name
+      ? Math.ceil(item.description.length / charsPerLine)
+      : 0;
+    const metaLength = `${item.quantity} x ${money(item.unit_price, currency)}`.length;
+    const metaLines = Math.max(1, Math.ceil(metaLength / (charsPerLine * 1.1)));
+    height += nameLines * line * 1.18 + descLines * small * 1.18 + metaLines * small * 1.18 + 2;
+  }
+  if (payload.lines.length === 0) height += 4;
+  height += 1.5 + 3 * (line * 0.95 + 1);
+  if ((payload.totals.payment_modes || []).filter(Boolean).length > 0) height += 2 * small + 1;
+  height += 2 + small * 2.2;
+  height += 7;
+  height += 12;
+  return Math.ceil(Math.max(layout.paperWidth === 58 ? 70 : 80, height));
+}
+
+function thermalCss(layout: ThermalLayout): string {
+  return `
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    color: #000;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body {
+    width: ${layout.printableWidth}mm;
+    max-width: ${layout.printableWidth}mm;
+    margin: 0 auto;
+    padding: ${layout.padding}mm;
+    font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+    font-size: ${layout.baseFont}px;
+    line-height: 1.22;
+  }
+  img { max-width: 100%; height: auto; }
+  .muted { color: #000; }
+  .small { font-size: 0.84em; }
+  .seller { text-align: center; margin: 0 0 1.2mm; }
+  .seller .brand { font-size: 1.12em; font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; word-break: break-word; }
+  .seller .line { font-size: 0.84em; line-height: 1.2; overflow-wrap: anywhere; word-break: break-word; }
+  .sep { border-top: 1px dashed #000; margin: 1.2mm 0; }
+  .doc-head { text-align: center; }
+  .doc-title { font-size: 1em; font-weight: 700; letter-spacing: .02em; }
+  .doc-number { font-size: 0.95em; font-weight: 700; margin-top: 0.4mm; overflow-wrap: anywhere; word-break: break-word; }
+  .doc-date { font-size: 0.84em; margin-top: 0.3mm; }
+  .client { margin: 1mm 0; }
+  .label { font-size: 0.72em; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+  .client-name { font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; word-break: break-word; }
+  .client-line { font-size: 0.84em; line-height: 1.2; overflow-wrap: anywhere; word-break: break-word; }
+  table.items { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .items th, .items td { padding: 1mm 0; vertical-align: top; }
+  .items th { font-size: 0.74em; font-weight: 700; text-transform: uppercase; text-align: left; border-bottom: 1px dashed #000; white-space: nowrap; }
+  .items th.col-total { text-align: right; }
+  .items td { border-bottom: 1px dashed #000; }
+  .items tr { break-inside: avoid; page-break-inside: avoid; }
+  .col-name { width: ${layout.nameWidth}mm; padding-right: 1.2mm !important; }
+  .col-total { width: ${layout.amountWidth}mm; text-align: right; padding-left: 0.6mm !important; }
+  .name { font-size: 1em; font-weight: 600; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
+  .line-desc { font-size: 0.84em; line-height: 1.18; overflow-wrap: anywhere; word-break: break-word; }
+  .line-meta { font-size: 0.82em; line-height: 1.18; margin-top: 0.3mm; overflow-wrap: anywhere; word-break: break-word; }
+  .amt { display: inline-block; white-space: nowrap; word-break: keep-all; overflow-wrap: normal; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .amt .cur { font-size: 0.8em; font-weight: 400; }
+  .totals { margin-top: 1.5mm; }
+  .totals-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1.5mm; padding: 0.5mm 0; }
+  .totals-row .t-label { flex: 1 1 auto; min-width: 0; font-size: 0.9em; }
+  .totals-row .t-value { flex: 0 0 auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .totals-row.grand { border-top: 1px dashed #000; margin-top: 1mm; padding-top: 1mm; font-weight: 700; }
+  .totals-row.grand .t-label { font-size: 1em; }
+  .totals-row.payments { display: block; font-size: 0.84em; }
+  .totals-row.payments .t-value { display: block; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  .footer { margin-top: 2mm; padding-top: 1.5mm; border-top: 1px dashed #000; text-align: center; font-size: 0.86em; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
+  .footer .ref { margin-top: 0.6mm; font-size: 0.9em; }
+  .tail-space { height: 7mm; }
+  @media print {
+    html, body { margin: 0; padding: 0; }
+    body {
+      width: ${layout.printableWidth}mm;
+      max-width: ${layout.printableWidth}mm;
+      margin: 0 auto;
+      padding: ${layout.padding}mm;
+    }
+    .no-print { display: none !important; }
+    .items tr, .totals-row, .footer { break-inside: avoid; page-break-inside: avoid; }
+  }
+  `;
+}
+
+function standardCss(r: InvoicePrintPayload["rendering"]): string {
+  const format: PaperFormat = r.paper_format;
+  const page = format === "A5" ? "A5 portrait" : "A4 portrait";
+  const pageMargin = format === "A5" ? Math.max(Number(r.margin_mm) || 0, 6) : Math.max(Number(r.margin_mm) || 0, 8);
+  const baseFont = clamp(Number(r.font_size) || 11, 9, 14);
+  const lineHeight = clamp(Number(r.line_spacing) || 1.35, 1.1, 1.8);
+  return `
+  @page { size: ${page}; margin: ${pageMargin}mm; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    color: #0f172a;
+    font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+    font-size: ${baseFont}px;
+    line-height: ${lineHeight};
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body { width: auto; max-width: 100%; }
+  img { max-width: 100%; height: auto; }
+  .muted { color: #475569; }
+  .small { font-size: 0.86em; }
+  .top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; margin-bottom: 10px; }
+  .brand { font-weight: 700; font-size: 1.2em; color: #0f172a; line-height: 1.2; }
+  .doc-title { font-weight: 700; font-size: 1.35em; color: #0f172a; letter-spacing: .01em; }
+  .meta { margin-top: 2px; }
+  .doc-meta { text-align: right; }
+  .block { border: 1px solid #cbd5e1; padding: 8px; margin: 8px 0; border-radius: 6px; background: #fff; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .label { font-size: .78em; color: #475569; text-transform: uppercase; letter-spacing: .03em; }
+  table.items { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .items th, .items td { padding: 6px 4px; vertical-align: top; }
+  .items th { text-align: left; font-size: .76em; color: #475569; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; font-weight: 700; white-space: nowrap; }
+  .items td { border-bottom: 1px solid #f1f5f9; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .col-name { overflow-wrap: anywhere; word-break: break-word; padding-right: 6px !important; }
+  .col-qty { width: 9%; }
+  .col-unit { width: 11%; white-space: nowrap; }
+  .col-price { width: 17%; }
+  .col-discount { width: 15%; }
+  .col-total-std { width: 17%; font-weight: 600; }
+  .name { font-weight: 400; line-height: 1.2; font-size: 1em; }
+  .line-meta { margin-top: 1px; line-height: 1.2; font-size: 0.86em; }
+  .line-desc { margin-top: 1px; }
+  .totals { margin-top: 8px; margin-left: auto; width: 100%; max-width: 100%; }
+  .totals-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; align-items: baseline; }
+  .totals-row .t-label { flex: 1 1 auto; min-width: 0; padding-right: 4px; }
+  .totals-row .t-value { flex: 0 0 auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .totals-row.grand { font-weight: 700; font-size: 1.02em; border-top: 1px solid #cbd5e1; margin-top: 3px; padding-top: 4px; }
+  .footer { margin-top: 14px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #475569; font-size: .86em; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 999px; background: #ecfdf5; color: #166534; font-size: .78em; font-weight: 700; }
+  @media print {
+    html, body { margin: 0; }
+    .no-print { display: none !important; }
+    tr, .totals-row, .block { break-inside: avoid; page-break-inside: avoid; }
+  }
+  `;
 }
 
 export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   const r = payload.rendering;
   const isThermal = r.paper_format === "THERMAL_58" || r.paper_format === "THERMAL_80";
   const currency = payload.currency || "XOF";
-  const logo = r.show_logo && payload.seller.logo_url
-    ? `<img src="${esc(payload.seller.logo_url)}" alt="Logo" style="max-height:${isThermal ? 30 : 56}px;max-width:100%;object-fit:contain;" />`
-    : "";
-  const tax = r.show_tax_id && payload.seller.tax_id
-    ? `<div class="muted">ID fiscal: ${esc(payload.seller.tax_id)}</div>` : "";
-  const linesRows = payload.lines.map((l) => {
-    const name = esc(l.name);
-    const desc = l.description && l.description !== l.name ? `<div class="muted small line-desc">${esc(l.description)}</div>` : "";
-    if (isThermal) {
-      return `<tr>
-        <td class="col-name"><div class="name">${name}</div>${desc}<div class="muted small line-meta">${esc(l.quantity)} x ${money(l.unit_price, currency)}</div></td>
-        <td class="col-total">${money(l.total, currency)}</td>
-      </tr>`;
-    }
-    return `<tr>
-      <td class="col-name"><div class="name">${name}</div>${desc}</td>
-      <td class="col-unit">${esc(l.unit || "-")}</td>
-      <td class="num col-qty">${esc(l.quantity)}</td>
-      <td class="num col-price">${money(l.unit_price, currency)}</td>
-      <td class="num col-discount">${money(l.discount || 0, currency)}</td>
-      <td class="num col-total-std">${money(l.total, currency)}</td>
-    </tr>`;
-  }).join("");
-  const headRow = isThermal
-    ? `<tr><th class="col-name">Article</th><th class="col-total num">Montant</th></tr>`
-    : `<tr><th>Article</th><th>Unit?</th><th class="num">Qt?</th><th class="num">P.U.</th><th class="num">Remise</th><th class="num">Total</th></tr>`;
+  const date = formatDateParts(payload.issued_at);
   const payments = (payload.totals.payment_modes || []).filter(Boolean).join(", ");
   const title = isThermal ? "TICKET DE VENTE" : "FACTURE";
+  const logo = r.show_logo && payload.seller.logo_url
+    ? `<img src="${esc(payload.seller.logo_url)}" alt="Logo" style="max-height:${isThermal ? "12mm" : "56px"};max-width:100%;object-fit:contain;" />`
+    : "";
+  const tax = r.show_tax_id && payload.seller.tax_id
+    ? `<div class="${isThermal ? "line" : "muted"}">ID fiscal: ${esc(payload.seller.tax_id)}</div>`
+    : "";
+
+  if (isThermal) {
+    const layout = thermalLayout(payload);
+    const pageHeight = estimateThermalHeight(payload, layout);
+    const rows = payload.lines.map((line) => {
+      const desc = line.description && line.description !== line.name
+        ? `<div class="line-desc">${esc(line.description)}</div>`
+        : "";
+      return `<tr>
+        <td class="col-name">
+          <div class="name">${esc(line.name)}</div>
+          ${desc}
+          <div class="line-meta">${esc(line.quantity)} x ${money(line.unit_price, currency)}</div>
+        </td>
+        <td class="col-total"><span class="amt">${esc(formatNumber(line.total))}<span class="cur"> ${esc(currency)}</span></span></td>
+      </tr>`;
+    }).join("");
+    const footerText = r.show_footer_message === false ? "" : (r.footer_text || "Merci pour votre confiance.");
+    return `<!doctype html><html lang="fr"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ticket ${esc(payload.number)}</title>
+<style id="klaro-page-size">@page { size: ${layout.paperWidth}mm ${pageHeight}mm; margin: 0; }</style>
+<style>
+  ${thermalCss(layout)}
+</style></head><body>
+  <div class="seller">
+    ${logo}
+    <div class="brand">${esc(payload.seller.name || "Commerce")}</div>
+    ${payload.seller.address ? `<div class="line">${esc(payload.seller.address)}</div>` : ""}
+    ${payload.seller.phone ? `<div class="line">Tél : ${esc(payload.seller.phone)}</div>` : ""}
+    ${payload.seller.email ? `<div class="line">${esc(payload.seller.email)}</div>` : ""}
+    ${tax}
+  </div>
+  <div class="doc-head">
+    <div class="doc-title">${title}</div>
+    <div class="doc-number">${esc(payload.number)}</div>
+    <div class="doc-date">${esc(date.date)}${date.time ? ` à ${esc(date.time)}` : ""}</div>
+  </div>
+  <div class="sep"></div>
+  <div class="client">
+    <div class="label">Client</div>
+    <div class="client-name">${esc(payload.customer.name || "Client")}</div>
+    ${payload.customer.phone ? `<div class="client-line">Tél : ${esc(payload.customer.phone)}</div>` : ""}
+    ${payload.customer.address ? `<div class="client-line">${esc(payload.customer.address)}</div>` : ""}
+  </div>
+  <div class="sep"></div>
+  <table class="items">
+    <colgroup><col style="width:${layout.nameWidth}mm" /><col style="width:${layout.amountWidth}mm" /></colgroup>
+    <thead><tr><th class="col-name">Article</th><th class="col-total">Montant</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="2" class="muted">Aucune ligne</td></tr>`}</tbody>
+  </table>
+  <div class="totals">
+    <div class="totals-row"><span class="t-label">TOTAL</span><span class="t-value">${money(payload.totals.total, currency)}</span></div>
+    <div class="totals-row"><span class="t-label">PAYÉ</span><span class="t-value">${money(payload.totals.paid, currency)}</span></div>
+    <div class="totals-row grand"><span class="t-label">RESTE À PAYER</span><span class="t-value">${money(payload.totals.remaining, currency)}</span></div>
+    ${payments ? `<div class="totals-row payments"><span class="t-label">MODE(S) DE PAIEMENT</span><span class="t-value">${esc(payments)}</span></div>` : ""}
+  </div>
+  <div class="footer">
+    <div>${esc(footerText)}</div>
+    <div class="ref">Réf : ${esc(payload.meta.sale_reference || "-")}</div>
+  </div>
+  <div class="tail-space"></div>
+  <script>
+    (function () {
+      var width = ${layout.paperWidth};
+      var minHeight = ${layout.paperWidth === 58 ? 70 : 80};
+      function updatePageHeight() {
+        var height = Math.ceil(document.body.scrollHeight * 25.4 / 96) + 5;
+        if (height < minHeight) height = minHeight;
+        var style = document.getElementById("klaro-page-size");
+        if (style) style.textContent = "@page { size: " + width + "mm " + height + "mm; margin: 0; }";
+      }
+      updatePageHeight();
+      window.setTimeout(updatePageHeight, 0);
+      window.addEventListener("load", updatePageHeight);
+    })();
+  </script>
+</body></html>`;
+  }
+
+  const rows = payload.lines.map((line) => {
+    const desc = line.description && line.description !== line.name
+      ? `<div class="muted small line-desc">${esc(line.description)}</div>`
+      : "";
+    return `<tr>
+      <td class="col-name"><div class="name">${esc(line.name)}</div>${desc}</td>
+      <td class="col-unit">${esc(line.unit || "-")}</td>
+      <td class="num col-qty">${esc(line.quantity)}</td>
+      <td class="num col-price">${money(line.unit_price, currency)}</td>
+      <td class="num col-discount">${money(line.discount || 0, currency)}</td>
+      <td class="num col-total-std">${money(line.total, currency)}</td>
+    </tr>`;
+  }).join("");
+
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Facture ${esc(payload.number)}</title>
 <style>
-  ${paperCss(r.paper_format, r.paper_width_mm, r.margin_mm)}
-  :root { --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --accent:${esc(r.accent_color || "#16A34A")}; --header:${esc(r.header_color || "#0f172a")}; }
-  *{box-sizing:border-box}
-  html,body{margin:0;color:var(--ink);font-family:Arial,Helvetica,sans-serif;font-size:${isThermal ? Math.min(Math.max(r.font_size || 8.5, 8), 9.5) : Math.min(Math.max(r.font_size || 11, 9), 14)}px;line-height:${isThermal ? Math.min(Math.max(Number(r.line_spacing || 1.15), 1.05), 1.3) : Math.min(Math.max(Number(r.line_spacing || 1.35), 1.1), 1.8)};-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-  body{overflow-wrap:break-word;word-break:break-word;}
-  img{max-width:100%;height:auto;}
-  .muted{color:var(--muted)} .small{font-size:0.86em}
-  .top{display:flex;justify-content:space-between;gap:${isThermal ? 4 : 8}px;align-items:flex-start;margin-bottom:${isThermal ? 4 : 10}px;${isThermal ? "flex-direction:column;" : ""}}
-  .brand{font-weight:700;font-size:${isThermal ? 1.0 : 1.2}em;color:var(--header);line-height:1.2}
-  .doc-title{font-weight:700;font-size:${isThermal ? 1.0 : 1.35}em;color:var(--header);letter-spacing:.01em}
-  .meta{margin-top:2px}
-  .doc-meta{${isThermal ? "text-align:left;width:100%;" : "text-align:right;"}}
-  .block{border:${isThermal ? "0" : "1px solid var(--line)"};border-top:${isThermal ? "1px dashed #94a3b8" : "1px solid var(--line)"};padding:${isThermal ? "4px 0" : "8px"};margin:${isThermal ? "4px 0" : "8px 0"};${isThermal ? "" : "border-radius:6px;background:#fff;"}}
-  .grid2{display:grid;grid-template-columns:${isThermal ? "1fr" : "1fr 1fr"};gap:8px}
-  .label{font-size:.78em;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
-  table.items{width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed}
-  .items th,.items td{padding:${isThermal ? "2px 0" : "6px 4px"};vertical-align:top}
-  .items th{text-align:left;font-size:${isThermal ? ".72em" : ".76em"};color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--line);font-weight:700;white-space:${isThermal ? "normal" : "nowrap"}}
-  .items td{border-bottom:${isThermal ? "1px dashed #e2e8f0" : "1px solid #f1f5f9"}}
-  .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .col-name{width:${isThermal ? "54%" : "auto"};overflow-wrap:anywhere;word-break:break-word;padding-right:${isThermal ? "1mm" : "6px"};}
-  .col-total{width:${isThermal ? "46%" : "auto"};text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;padding-left:0;letter-spacing:-0.2px;font-size:${isThermal ? "0.95em" : "1em"};}
-  .col-unit{width:${isThermal ? "auto" : "10%"};white-space:nowrap}
-  .col-qty{width:${isThermal ? "auto" : "8%"}}
-  .col-price{width:${isThermal ? "auto" : "16%"}}
-  .col-discount{width:${isThermal ? "auto" : "14%"}}
-  .col-total-std{width:${isThermal ? "auto" : "16%"};font-weight:600}
-  .name{font-weight:400;line-height:1.15;font-size:${isThermal ? "0.95em" : "1em"}}
-  .line-meta{margin-top:1px;line-height:1.15;font-size:${isThermal ? "0.84em" : "0.86em"}}
-  .line-desc{margin-top:1px}
-  .totals{margin-top:${isThermal ? 4 : 8}px;margin-left:auto;width:100%;max-width:100%;}
-  .totals-row{display:flex;justify-content:space-between;gap:8px;padding:2px 0;align-items:baseline}
-  .totals-row > span:first-child{flex:1 1 auto;min-width:0;padding-right:4px}
-  .totals-row > span:last-child,.totals-row > strong:last-child{flex:0 0 auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-  .totals-row.grand{font-weight:700;font-size:1.02em;border-top:1px solid var(--line);margin-top:3px;padding-top:4px}
-  .footer{margin-top:${isThermal ? 6 : 14}px;padding-top:${isThermal ? 5 : 8}px;border-top:${isThermal ? "1px dashed #94a3b8" : "1px solid var(--line)"};text-align:center;color:var(--muted);font-size:.86em}
-  .badge{display:inline-block;padding:2px 6px;border-radius:999px;background:#ecfdf5;color:#166534;font-size:.78em;font-weight:700}
-  @media print {
-    html,body{margin:0;}
-    .no-print{display:none !important;}
-    tr, .totals-row, .block { break-inside: avoid; }
-  }
+  ${standardCss(r)}
 </style></head><body>
   <div class="top">
     <div>
       ${logo}
       <div class="brand">${esc(payload.seller.name || "Commerce")}</div>
       ${payload.seller.address ? `<div class="muted small">${esc(payload.seller.address)}</div>` : ""}
-      ${payload.seller.phone ? `<div class="muted small">T?l: ${esc(payload.seller.phone)}</div>` : ""}
+      ${payload.seller.phone ? `<div class="muted small">Tél : ${esc(payload.seller.phone)}</div>` : ""}
       ${payload.seller.email ? `<div class="muted small">${esc(payload.seller.email)}</div>` : ""}
       ${tax}
     </div>
     <div class="doc-meta">
       <div class="doc-title">${title}</div>
       <div class="meta"><strong>${esc(payload.number)}</strong></div>
-      <div class="muted small">${esc(formatDate(payload.issued_at))}</div>
+      <div class="muted small">${esc(date.full)}</div>
     </div>
   </div>
-  <div class="block ${isThermal ? "" : "grid2"}">
+  <div class="block grid2">
     <div>
       <div class="label">Client</div>
       <div style="font-weight:600">${esc(payload.customer.name || "Client")}</div>
       ${payload.customer.phone ? `<div class="muted small">${esc(payload.customer.phone)}</div>` : ""}
       ${payload.customer.address ? `<div class="muted small">${esc(payload.customer.address)}</div>` : ""}
     </div>
-    ${!isThermal ? `<div style="text-align:right">
-      <div class="label">R?f?rence vente</div>
+    <div style="text-align:right">
+      <div class="label">Référence vente</div>
       <div>${esc(payload.meta.sale_reference || "-")}</div>
-      <div style="margin-top:4px">${payload.meta.is_paid ? '<span class="badge">PAY?E</span>' : `<span class="muted small">Statut: ${esc(payload.totals.status || "")}</span>`}</div>
-    </div>` : ""}
+      <div style="margin-top:4px">${payload.meta.is_paid ? '<span class="badge">PAYÉE</span>' : `<span class="muted small">Statut : ${esc(payload.totals.status || "")}</span>`}</div>
+    </div>
   </div>
-  <table class="items"><thead>${headRow}</thead><tbody>${linesRows || `<tr><td colspan="${isThermal ? 2 : 6}" class="muted">Aucune ligne</td></tr>`}</tbody></table>
+  <table class="items">
+    <colgroup><col /><col style="width:11%" /><col style="width:9%" /><col style="width:17%" /><col style="width:15%" /><col style="width:17%" /></colgroup>
+    <thead><tr><th>Article</th><th>Unité</th><th class="num">Qté</th><th class="num">P.U.</th><th class="num">Remise</th><th class="num">Total</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="6" class="muted">Aucune ligne</td></tr>`}</tbody>
+  </table>
   <div class="totals">
-    <div class="totals-row"><span>Total</span><strong>${money(payload.totals.total, currency)}</strong></div>
-    <div class="totals-row"><span>Pay?</span><span>${money(payload.totals.paid, currency)}</span></div>
-    <div class="totals-row grand"><span>Reste ? payer</span><span style="color:${payload.meta.is_paid ? "#166534" : "#b91c1c"}">${money(payload.totals.remaining, currency)}</span></div>
-    ${payments ? `<div class="totals-row muted small"><span>Mode(s)</span><span>${esc(payments)}</span></div>` : ""}
+    <div class="totals-row"><span class="t-label">Total</span><span class="t-value">${money(payload.totals.total, currency)}</span></div>
+    <div class="totals-row"><span class="t-label">Payé</span><span class="t-value">${money(payload.totals.paid, currency)}</span></div>
+    <div class="totals-row grand"><span class="t-label">Reste à payer</span><span class="t-value">${money(payload.totals.remaining, currency)}</span></div>
+    ${payments ? `<div class="totals-row"><span class="t-label">Mode(s) de paiement</span><span class="t-value">${esc(payments)}</span></div>` : ""}
   </div>
   ${r.footer_text ? `<div class="footer">${esc(r.footer_text)}</div>` : ""}
-  ${isThermal ? `<div class="footer muted small">R?f: ${esc(payload.meta.sale_reference || "-")}</div>` : ""}
 </body></html>`;
 }
-
 
 export type PrintResult =
   | { ok: true; method: "iframe" | "popup" | "qz-tray" }
@@ -182,11 +425,9 @@ function waitForImages(doc: Document, timeoutMs = 2500): Promise<void> {
 
 function printWithIframe(html: string): Promise<PrintResult> {
   return new Promise((resolve) => {
-    // Create iframe synchronously (caller should be in click handler).
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.setAttribute("title", "print-frame");
-    // Keep it renderable (0x0 can produce blank prints in some browsers).
     iframe.style.position = "fixed";
     iframe.style.left = "-10000px";
     iframe.style.top = "0";
@@ -210,7 +451,7 @@ function printWithIframe(html: string): Promise<PrintResult> {
     };
 
     const failSafe = window.setTimeout(() => {
-      finish({ ok: false, code: "PRINT_FAILED", message: "Le chargement du document d'impression a expir?." });
+      finish({ ok: false, code: "PRINT_FAILED", message: "Le chargement du document d'impression a expiré." });
     }, 8000);
 
     try {
@@ -219,7 +460,7 @@ function printWithIframe(html: string): Promise<PrintResult> {
       const win = iframe.contentWindow;
       if (!doc || !win) {
         window.clearTimeout(failSafe);
-        finish({ ok: false, code: "PRINT_FAILED", message: "Impossible de cr?er le document d'impression." });
+        finish({ ok: false, code: "PRINT_FAILED", message: "Impossible de créer le document d'impression." });
         return;
       }
 
@@ -233,7 +474,7 @@ function printWithIframe(html: string): Promise<PrintResult> {
           finish({ ok: true, method: "iframe" });
         } catch (err) {
           window.clearTimeout(failSafe);
-          const msg = err instanceof Error ? err.message : "?chec du d?clenchement de l'impression.";
+          const msg = err instanceof Error ? err.message : "Échec du déclenchement de l'impression.";
           console.error("[PrintEngine] iframe print failed:", err);
           finish({ ok: false, code: "PRINT_FAILED", message: msg });
         }
@@ -251,17 +492,15 @@ function printWithIframe(html: string): Promise<PrintResult> {
     } catch (err) {
       window.clearTimeout(failSafe);
       console.error("[PrintEngine] iframe setup failed:", err);
-      finish({ ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible de pr?parer le document d'impression." });
+      finish({ ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible de préparer le document d'impression." });
     }
   });
 }
 
 function openPrintPopup(html: string): PrintResult {
-  // IMPORTANT: no "noopener,noreferrer" feature string here because some browsers return null
-  // even when the popup opens (which falsely looks like a blocker). We null opener manually.
   const win = window.open("", "_blank", "width=980,height=820");
   if (!win) {
-    return { ok: false, code: "POPUP_BLOCKED", message: "La fen?tre d'impression a ?t? bloqu?e par le navigateur. Autorisez les pop-ups pour ce site puis r?essayez." };
+    return { ok: false, code: "POPUP_BLOCKED", message: "La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez." };
   }
   try { win.opener = null; } catch { /* ignore */ }
   try {
@@ -274,21 +513,18 @@ function openPrintPopup(html: string): PrintResult {
         window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       }, 250);
     });
-    // Fallback if load doesn't fire (some browsers with blob URL navigation).
     window.setTimeout(() => {
       try { win.focus(); win.print(); } catch { /* manual */ }
     }, 1200);
     return { ok: true, method: "popup" };
   } catch (err) {
     try { win.close(); } catch { /* ignore */ }
-    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible d'ouvrir la fen?tre d'impression." };
+    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Impossible d'ouvrir la fenêtre d'impression." };
   }
 }
 
 export async function printInvoiceInBrowser(payload: InvoicePrintPayload): Promise<PrintResult> {
-  // IMPORTANT: open the window synchronously (before any await) to preserve user gesture.
-  // The caller must not await anything before calling this.
-  let win: Window | null = null;
+  let win: Window | null;
   try {
     win = window.open("", "_blank");
   } catch {
@@ -307,22 +543,19 @@ export async function printInvoiceInBrowser(payload: InvoicePrintPayload): Promi
       await new Promise((r) => window.setTimeout(r, 300));
       win.focus();
       win.print();
-      // Do not auto-close: some browsers cancel print if closed too early.
       return { ok: true, method: "popup" };
     } catch (err) {
       console.error("[PrintEngine] popup print failed:", err);
       try { win.close(); } catch { /* ignore */ }
-      return { ok: false, code: "PRINT_FAILED", message: err instanceof Error ? err.message : "?chec de l'impression via fen?tre." };
+      return { ok: false, code: "PRINT_FAILED", message: err instanceof Error ? err.message : "Échec de l'impression via fenêtre." };
     }
   }
 
-  // Popup was actually blocked (win is null). Try iframe as fallback (no popup permission needed).
   try {
     const html = renderInvoiceHtml(payload);
     const iframeResult = await printWithIframe(html);
     if (iframeResult.ok) return iframeResult;
-    // Both failed: report real popup block only now.
-    return { ok: false, code: "POPUP_BLOCKED", message: "La fen?tre d'impression a ?t? bloqu?e par le navigateur. Autorisez les pop-ups pour ce site puis r?essayez, ou utilisez le bouton PDF." };
+    return { ok: false, code: "POPUP_BLOCKED", message: "La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups pour ce site puis réessayez, ou utilisez le bouton PDF." };
   } catch (err) {
     console.error("[PrintEngine] print failed:", err);
     return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'impression." };
@@ -330,11 +563,10 @@ export async function printInvoiceInBrowser(payload: InvoicePrintPayload): Promi
 }
 
 export function openInvoicePrintWindow(payload: InvoicePrintPayload): PrintResult {
-  // Manual fallback: must be called directly from a user click handler (sync).
   try {
     const html = renderInvoiceHtml(payload);
     return openPrintPopup(html);
   } catch (err) {
-    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'ouverture de la fen?tre d'impression." };
+    return { ok: false, code: "INTERNAL_ERROR", message: err instanceof Error ? err.message : "Erreur interne lors de l'ouverture de la fenêtre d'impression." };
   }
 }

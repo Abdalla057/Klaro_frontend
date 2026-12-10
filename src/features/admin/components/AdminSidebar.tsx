@@ -68,7 +68,7 @@ export function AdminSidebar() {
 
   return (
     <aside
-      className="relative hidden w-[16.5rem] shrink-0 flex-col border-r border-border/70 bg-white px-4 py-5 lg:flex"
+      className="relative hidden w-66 shrink-0 flex-col border-r border-border/70 bg-white px-4 py-5 lg:flex"
       aria-label="Navigation principale"
     >
       <Link to="/admin" aria-label={`${BRAND} — Vue d'ensemble`} className="flex items-center gap-3 px-2 py-1">

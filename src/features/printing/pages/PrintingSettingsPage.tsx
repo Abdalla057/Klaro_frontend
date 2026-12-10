@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useState } from "react";
 import { Plus, Printer, RefreshCw, Save, Star, Trash2, Wifi } from "lucide-react";
 import { PageHeader } from "../../../shared/ui/page-header";
 import { Alert } from "../../../shared/ui/alert";
@@ -53,12 +53,12 @@ export function PrintingSettingsPage() {
   const [printerModalOpen, setPrinterModalOpen] = useState(false);
   const [editing, setEditing] = useState<PrinterProfile | null>(null);
   const [form, setForm] = useState<PrinterProfilePayload>(defaultPrinterForm());
-  const [configText, setConfigText] = useState("{}" );
+  const [configText, setConfigText] = useState("{}");
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -71,9 +71,12 @@ export function PrintingSettingsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
 
   const openCreate = () => { setEditing(null); setForm(defaultPrinterForm()); setConfigText("{}"); setPrinterModalOpen(true); };
@@ -126,14 +129,14 @@ export function PrintingSettingsPage() {
       issued_at: now,
       currency: "XOF",
       seller: { name: settings.company_name || "Mon commerce", address: settings.company_address, phone: settings.company_phone, email: settings.company_email, tax_id: settings.tax_id, logo_url: settings.logo_url },
-      customer: { name: "Client test", phone: "000000000", address: "Adresse test" },
+      customer: { name: "Aïssata Traoré", phone: "000000000", address: "Adresse test" },
       lines: [
-        { name: "Article test A", description: "Ligne de test", unit: "pcs", quantity: "2", unit_price: "1500", discount: "0", total: "3000" },
-        { name: "Article test B", description: "", unit: "pcs", quantity: "1", unit_price: "2000", discount: "0", total: "2000" },
+        { name: "Produit avec un nom très long pour vérifier le retour à la ligne automatique", description: "Ligne de test", unit: "pcs", quantity: "1", unit_price: "15000000", discount: "0", total: "15000000" },
+        { name: "Sac de riz 50 kg", description: "Montant élevé", unit: "pcs", quantity: "2", unit_price: "1250000", discount: "0", total: "2500000" },
       ],
-      totals: { total: "5000", paid: "5000", paid_at_issue: "5000", remaining: "0", remaining_at_issue: "0", status: "Payée", payment_modes: ["ESPECES"] },
-      meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: true },
-      rendering: { paper_format: settings.paper_format, paper_width_mm: (PAPER_OPTIONS.find(x=>x.value===settings.paper_format)?.width ?? 80), margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
+      totals: { total: "17500000", paid: "5000000", paid_at_issue: "5000000", remaining: "12500000", remaining_at_issue: "12500000", status: "Partiellement payée", payment_modes: ["ESPECES", "WAVE"] },
+      meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: false },
+      rendering: { paper_format: settings.paper_format, paper_width_mm: (PAPER_OPTIONS.find(x=>x.value===settings.paper_format)?.width ?? 80), margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_footer_message: settings.show_footer_message, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
     };
     const result = await printInvoiceInBrowser(payload);
     if (result.ok) setNotice("Page de test envoyée à la boîte de dialogue d'impression.");
@@ -172,8 +175,14 @@ export function PrintingSettingsPage() {
         fd.append("logo", logoFile);
         payload = fd;
       } else {
-        const { id, created_at, updated_at, default_printer_detail, logo_url, logo, ...rest } = settings;
-        payload = rest;
+        const payloadData = { ...settings } as Partial<PrintingSettings>;
+        delete payloadData.id;
+        delete payloadData.created_at;
+        delete payloadData.updated_at;
+        delete payloadData.default_printer_detail;
+        delete payloadData.logo_url;
+        delete payloadData.logo;
+        payload = payloadData;
       }
       const saved = await updatePrintingSettings(payload);
       setSettings(saved);
@@ -258,7 +267,7 @@ export function PrintingSettingsPage() {
                   }}>
                     {PAPER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </Select>
-                  {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80") && <span className="mt-1 block text-xs text-muted">Pour Xprinter : ?chelle 100%, marges aucune, papier rouleau {settings.paper_format === "THERMAL_58" ? "58mm" : "80mm"}.</span>}
+                  {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80") && <span className="mt-1 block text-xs text-muted">Pour Xprinter : échelle 100 %, marges aucune, papier rouleau {settings.paper_format === "THERMAL_58" ? "58 mm" : "80 mm"}.</span>}
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -273,7 +282,7 @@ export function PrintingSettingsPage() {
               <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Pied de page</span><Input value={settings.footer_text} onChange={(e)=>setSettings({...settings, footer_text:e.target.value})} /></label>
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Taille police</span><Input type="number" min={8} max={18} value={settings.font_size} onChange={(e)=>setSettings({...settings, font_size:Number(e.target.value)})} /></label>
-                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marge (mm)</span><Input type="number" min={0} max={30} value={settings.margin_mm} onChange={(e)=>setSettings({...settings, margin_mm:Number(e.target.value)})} /><span className="mt-1 block text-xs text-muted">Thermique: 0?2 mm recommand? (limit? automatiquement).</span></label>
+                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marge (mm)</span><Input type="number" min={0} max={30} value={settings.margin_mm} onChange={(e)=>setSettings({...settings, margin_mm:Number(e.target.value)})} /><span className="mt-1 block text-xs text-muted">Thermique : 0 à 2 mm recommandé (limité automatiquement).</span></label>
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Copies</span><Input type="number" min={1} max={10} value={settings.copies} onChange={(e)=>setSettings({...settings, copies:Number(e.target.value)})} /></label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">

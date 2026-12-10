@@ -136,6 +136,7 @@ export interface InvoicePrintPayload {
     header_color: string;
     accent_color: string;
     footer_text: string;
+    show_footer_message?: boolean;
     show_logo: boolean;
     show_tax_id: boolean;
   };
