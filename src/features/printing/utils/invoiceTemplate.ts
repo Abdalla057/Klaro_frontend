@@ -109,9 +109,9 @@ function estimateThermalHeight(payload: InvoicePrintPayload, layout: ThermalLayo
   height += 1.5 + 3 * (line * 0.95 + 1);
   if ((payload.totals.payment_modes || []).filter(Boolean).length > 0) height += 2 * small + 1;
   height += 2 + small * 2.2;
-  height += 7;
-  height += 12;
-  return Math.ceil(Math.max(layout.paperWidth === 58 ? 70 : 80, height));
+  height += 3;
+  height += 2;
+  return Math.ceil(Math.max(layout.paperWidth === 58 ? 40 : 45, height));
 }
 
 function thermalCss(layout: ThermalLayout): string {
@@ -172,7 +172,7 @@ function thermalCss(layout: ThermalLayout): string {
   .totals-row.payments .t-value { display: block; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
   .footer { margin-top: 2mm; padding-top: 1.5mm; border-top: 1px dashed #000; text-align: center; font-size: 0.8em; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
   .footer .ref { margin-top: 0.6mm; font-size: 0.9em; }
-  .tail-space { height: 7mm; }
+  .tail-space { height: 3mm; }
   @media print {
     html, body { margin: 0; padding: 0; }
     body {
@@ -325,9 +325,9 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   <script>
     (function () {
       var width = ${layout.paperWidth};
-      var minHeight = ${layout.paperWidth === 58 ? 70 : 80};
+      var minHeight = ${layout.paperWidth === 58 ? 40 : 45};
       function updatePageHeight() {
-        var height = Math.ceil(document.body.scrollHeight * 25.4 / 96) + 5;
+        var height = Math.ceil(document.body.scrollHeight * 25.4 / 96) + 2;
         if (height < minHeight) height = minHeight;
         var style = document.getElementById("klaro-page-size");
         if (style) style.textContent = "@page { size: " + width + "mm " + height + "mm; margin: 0; }";
