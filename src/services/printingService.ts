@@ -6,6 +6,8 @@ import type {
   PrintJob,
   PrinterProfile,
   PrinterProfilePayload,
+  PrinterTestConnectionResult,
+  PrinterTestPrintResult,
   PrintingSettings,
 } from "../types/printing";
 
@@ -46,6 +48,21 @@ export async function setDefaultPrinter(id: number): Promise<PrinterProfile> {
 
 export async function touchPrinter(id: number): Promise<PrinterProfile> {
   const res = await api.post<PrinterProfile>(`${BASE}/printers/${id}/touch/`);
+  return res.data;
+}
+
+export async function testPrinterConnection(id: number): Promise<PrinterTestConnectionResult> {
+  const res = await api.post<PrinterTestConnectionResult>(`${BASE}/printers/${id}/test-connection/`);
+  return res.data;
+}
+
+export async function testPrinterPrint(id: number): Promise<PrinterTestPrintResult> {
+  const res = await api.post<PrinterTestPrintResult>(`${BASE}/printers/${id}/test-print/`);
+  return res.data;
+}
+
+export async function transmitPrintJob(id: number): Promise<PrintJob> {
+  const res = await api.post<PrintJob>(`${BASE}/jobs/${id}/transmit/`);
   return res.data;
 }
 

@@ -404,7 +404,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
 }
 
 export type PrintResult =
-  | { ok: true; method: "iframe" | "popup" | "qz-tray" }
+  | { ok: true; method: "iframe" | "popup" | "qz-tray" | "network" }
   | { ok: false; code: "POPUP_BLOCKED" | "PRINT_FAILED" | "INTERNAL_ERROR"; message: string };
 
 function waitForImages(doc: Document, timeoutMs = 2500): Promise<void> {

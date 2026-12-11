@@ -7,14 +7,12 @@ import { Alert } from "../../../shared/ui/alert";
 import { Badge } from "../../../shared/ui/badge";
 import { getApiError } from "../../../services/apiError";
 import { ouvrirFacturePdf } from "../../../services/commerceService";
-import {
-  createPrintJob,
-  getInvoicePrintContext,
-  updatePrintJobStatus,
-} from "../../../services/printingService";
+import { getInvoicePrintContext } from "../../../services/printingService";
 import type { InvoicePrintContext, PrintJob, PrinterProfile } from "../../../types/printing";
 import { renderInvoiceHtml } from "../utils/invoiceTemplate";
-import { executePrint, executeManualPrintWindow, getPrintManagerDeviceInfo } from "../utils/printManager";
+import { executePrint, executeManualPrintWindow, getPrintManagerDeviceInfo } from "../engine/printEngine";
+import { enqueueInvoicePrint, markQueuedJob } from "../engine/printQueue";
+import { isNetworkEscPos, printerTransportLabel } from "../engine/printerIdentity";
 
 type Props = {
   open: boolean;
@@ -71,6 +69,9 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     if (printerWidth === 58 || printerWidth === 80) {
       payload.rendering.paper_format = printerWidth === 58 ? "THERMAL_58" : "THERMAL_80";
       payload.rendering.paper_width_mm = printerWidth;
+    } else if (printerWidth === 148 || printerWidth === 210) {
+      payload.rendering.paper_format = printerWidth === 148 ? "A5" : "A4";
+      payload.rendering.paper_width_mm = printerWidth;
     }
     return payload;
   }, [context, selectedPrinter]);
@@ -82,23 +83,30 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     return `print-${factureId}-${Date.now()}`;
   };
 
-  const recordJob = async (statusAfter?: "SENT" | "FAILED" | "PRINTED_CONFIRMED", message?: string) => {
+  const createJob = async (): Promise<PrintJob | null> => {
     if (!factureId || !context) return null;
     try {
-      const job = await createPrintJob({
-        document_type: "INVOICE",
-        document_id: factureId,
-        printer: printerId ? Number(printerId) : null,
+      const job = await enqueueInvoicePrint({
+        factureId,
+        printerId: printerId ? Number(printerId) : null,
         copies: context.settings.copies || 1,
-        client_request_id: makeRequestId(),
+        clientRequestId: makeRequestId(),
       });
-      let finalJob = job;
-      if (statusAfter) {
-        finalJob = await updatePrintJobStatus(job.id, { status: statusAfter, message });
-      }
-      setLastJob(finalJob);
-      onJobCreated?.(finalJob);
-      return finalJob;
+      setLastJob(job);
+      onJobCreated?.(job);
+      return job;
+    } catch (e) {
+      setError(`Impossible de créer le job d'impression: ${getApiError(e).message}`);
+      return null;
+    }
+  };
+
+  const markJob = async (job: PrintJob, status: "SENT" | "FAILED" | "PRINTED_CONFIRMED", message?: string) => {
+    try {
+      const updated = await markQueuedJob(job.id, status, message);
+      setLastJob(updated);
+      onJobCreated?.(updated);
+      return updated;
     } catch {
       return null;
     }
@@ -109,37 +117,67 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setBusy("print");
     setError(null);
     setNotice(null);
+    const job = await createJob();
+    if (!job) {
+      setBusy(null);
+      return;
+    }
     try {
-      const exec = await executePrint({ payload: effectivePayload, printer: selectedPrinter, userGesture: true });
-      const result = exec.result;
-      if (!result.ok) {
-        void recordJob("FAILED", result.message);
-        setError(`Impossible de lancer l'impression: ${result.message}`);
+      const exec = await executePrint({
+        payload: effectivePayload,
+        printer: selectedPrinter,
+        userGesture: true,
+        jobId: job.id,
+      });
+      if (exec.job) {
+        setLastJob(exec.job);
+        onJobCreated?.(exec.job);
+      }
+      if (!exec.ok) {
+        const message = exec.result.ok ? "Impression impossible." : exec.result.message;
+        if (!exec.job) await markJob(job, "FAILED", message);
+        setError(`Impossible de lancer l'impression: ${message}`);
         return;
       }
-      void recordJob("SENT", `Document envoyé à l'impression (${result.method}).`);
-      setNotice("Boîte de dialogue d'impression ouverte. Choisissez Xprinter/A4, vérifiez le format papier, puis imprimez.");
+      if (exec.transport === "NETWORK_ESC_POS") {
+        setNotice(exec.message || "Ticket transmis en ESC/POS. Confirmez l'impression physique une fois le papier sorti.");
+        return;
+      }
+      const method = exec.result.ok ? exec.result.method : "browser";
+      await markJob(job, "SENT", `Document envoyé à l'impression (${method}).`);
+      setNotice(
+        isThermal
+          ? "Boîte de dialogue d'impression ouverte. Choisissez l'imprimante thermique, papier 58/80 mm, marges Aucune, échelle 100 %, puis imprimez."
+          : "Boîte de dialogue d'impression ouverte. Choisissez l'imprimante HP/system, format A4/A5, échelle 100 %, puis imprimez.",
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : getApiError(e).message;
-      void recordJob("FAILED", msg);
+      await markJob(job, "FAILED", msg);
       setError(`Erreur lors de l'impression: ${msg}`);
     } finally {
       setBusy(null);
     }
   };
 
-  const handleOpenPrintWindow = () => {
+  const handleOpenPrintWindow = async () => {
     if (!context || !factureId || !effectivePayload) return;
+    setBusy("window");
     setError(null);
     setNotice(null);
-    const result = executeManualPrintWindow(effectivePayload);
-    if (!result.ok) {
-      void recordJob("FAILED", result.message);
-      setError(`Impossible d'ouvrir la fenêtre d'impression: ${result.message}`);
-      return;
+    try {
+      const job = await createJob();
+      if (!job) return;
+      const result = executeManualPrintWindow(effectivePayload);
+      if (!result.ok) {
+        await markJob(job, "FAILED", result.message);
+        setError(`Impossible d'ouvrir la fenêtre d'impression: ${result.message}`);
+        return;
+      }
+      await markJob(job, "SENT", "Document ouvert dans une fenêtre d'impression.");
+      setNotice("Fenêtre d'impression ouverte.");
+    } finally {
+      setBusy(null);
     }
-    void recordJob("SENT", "Document ouvert dans une fenêtre d'impression.");
-    setNotice("Fenêtre d'impression ouverte.");
   };
 
   const handlePdf = async () => {
@@ -147,11 +185,17 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setBusy("pdf");
     setError(null);
     setNotice(null);
+    const job = await createJob();
+    if (!job) {
+      setBusy(null);
+      return;
+    }
     try {
       await ouvrirFacturePdf(factureId);
-      void recordJob("SENT", "PDF ouvert pour impression/téléchargement.");
+      await markJob(job, "SENT", "PDF ouvert pour impression/téléchargement.");
       setNotice("PDF ouvert.");
     } catch (e) {
+      await markJob(job, "FAILED", getApiError(e).message);
       setError(getApiError(e).message);
     } finally {
       setBusy(null);
@@ -163,7 +207,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setBusy("confirm");
     setError(null);
     try {
-      const updated = await updatePrintJobStatus(lastJob.id, { status: "PRINTED_CONFIRMED", message: "Confirmation manuelle par l'utilisateur." });
+      const updated = await markQueuedJob(lastJob.id, "PRINTED_CONFIRMED", "Confirmation manuelle par l'utilisateur.");
       setLastJob(updated);
       onJobCreated?.(updated);
       setNotice("Impression confirmée.");
@@ -179,7 +223,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setBusy("fail");
     setError(null);
     try {
-      const updated = await updatePrintJobStatus(lastJob.id, { status: "FAILED", message: "Marqué en échec par l'utilisateur." });
+      const updated = await markQueuedJob(lastJob.id, "FAILED", "Marqué en échec par l'utilisateur.");
       setLastJob(updated);
       onJobCreated?.(updated);
       setNotice("Job marqué en échec.");
@@ -194,6 +238,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   const fmt = effectivePayload?.rendering.paper_format ?? context?.settings.paper_format;
   const isThermal = fmt === "THERMAL_58" || fmt === "THERMAL_80";
   const paperWidthMm = effectivePayload?.rendering.paper_width_mm || 80;
+  const networkEscPos = isNetworkEscPos(selectedPrinter);
 
   return (
     <Modal open={open} onClose={onClose} title="Imprimer la facture" description={context?.payload.number ? `Facture ${context.payload.number}` : "Aperçu avant impression"} size="xl">
@@ -211,12 +256,15 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                 <p>Format: <span className="text-ink">{fmt}{fmt?.includes("THERMAL") ? ` (${paperWidthMm}mm)` : ""}</span></p>
                 <p>Copies: <span className="text-ink">{context.settings.copies}</span></p>
                 <p>Marge: <span className="text-ink">{context.settings.margin_mm} mm</span></p>
+                <p>Transport: <span className="text-ink">{printerTransportLabel(selectedPrinter)}</span></p>
               </div>
 
-              <Alert variant="info" title={isThermal ? "Xprinter (ticket thermique)" : "Impression A4/A5"}>
-                {isThermal
-                  ? "Dans la boîte de dialogue: choisissez l'imprimante Xprinter, taille papier 58mm/80mm (Roll Paper), marges Aucune, échelle 100% (désactiver « Ajuster à la page »). N'utilisez pas le PDF A4 pour un ticket thermique."
-                  : "Dans la boîte de dialogue: choisissez l'imprimante, format A4/A5, échelle 100%."}
+              <Alert variant="info" title={networkEscPos ? "Xprinter réseau ESC/POS" : isThermal ? "Xprinter (ticket thermique)" : "HP LaserJet A4/A5"}>
+                {networkEscPos
+                  ? "Le ticket est généré et envoyé directement en ESC/POS par le serveur (port 9100). L'envoi ne vaut pas confirmation physique : vérifiez le papier puis confirmez."
+                  : isThermal
+                    ? "Dans la boîte de dialogue: choisissez l'imprimante Xprinter, taille papier 58mm/80mm (Roll Paper), marges Aucune, échelle 100% (désactiver « Ajuster à la page »). N'utilisez pas le PDF A4 pour un ticket thermique."
+                    : "Dans la boîte de dialogue: choisissez la HP LaserJet (P1102/P1102w), format A4/A5, échelle 100%. Le pilote Windows/OS doit être installé."}
               </Alert>
 
               <div className="rounded-xl border border-border bg-surface p-3">
@@ -227,7 +275,11 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                     <option key={p.id} value={p.id}>{printerLabel(p)}</option>
                   ))}
                 </Select>
-                <p className="mt-2 text-xs text-muted">Le choix réel de l'imprimante se fait dans la boîte de dialogue système.</p>
+                <p className="mt-2 text-xs text-muted">
+                  {networkEscPos
+                    ? "Transmission directe au profil réseau sélectionné."
+                    : "Le choix réel de l'imprimante se fait dans la boîte de dialogue système."}
+                </p>
               </div>
 
               {lastJob && (
@@ -260,7 +312,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
             <p className="text-xs text-muted">Appareil: {deviceId.slice(0, 8)}… Impression via navigateur/OS (aucune installation requise).</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={handleOpenPrintWindow} disabled={busy !== null}>
-                <Printer className="h-4 w-4" />Fenêtre d'impression
+                <Printer className="h-4 w-4" />{networkEscPos ? "Pilote système" : "Fenêtre d'impression"}
               </Button>
               {!isThermal && (
                 <Button type="button" variant="outline" onClick={handlePdf} disabled={busy !== null}>
@@ -268,7 +320,8 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                 </Button>
               )}
               <Button type="button" onClick={handleBrowserPrint} disabled={busy !== null}>
-                {busy === "print" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}Imprimer
+                {busy === "print" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                {networkEscPos ? "Envoyer au réseau" : "Imprimer"}
               </Button>
             </div>
           </div>

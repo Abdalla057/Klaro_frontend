@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Printer, RefreshCw, Save, Star, Trash2, Wifi } from "lucide-react";
 import { PageHeader } from "../../../shared/ui/page-header";
 import { Alert } from "../../../shared/ui/alert";
@@ -19,11 +19,19 @@ import {
   getPrintingSettings,
   retryPrintJob,
   setDefaultPrinter,
-  touchPrinter,
+  testPrinterConnection,
+  testPrinterPrint,
   updatePrinter,
   updatePrintingSettings,
 } from "../../../services/printingService";
-import type { PaperFormat, PrintJob, PrinterProfile, PrinterProfilePayload, PrintingSettings } from "../../../types/printing";
+import type {
+  InvoicePrintPayload,
+  PaperFormat,
+  PrintJob,
+  PrinterProfile,
+  PrinterProfilePayload,
+  PrintingSettings,
+} from "../../../types/printing";
 import { printInvoiceInBrowser } from "../utils/invoiceTemplate";
 
 const PAPER_OPTIONS: { value: PaperFormat; label: string; width: number }[] = [
@@ -33,8 +41,152 @@ const PAPER_OPTIONS: { value: PaperFormat; label: string; width: number }[] = [
   { value: "A5", label: "A5 (148 x 210 mm)", width: 148 },
 ];
 
+type PrinterPreset = {
+  key: string;
+  label: string;
+  brand: string;
+  model: string;
+  capability: PrinterProfilePayload["capability"];
+  paper_width_mm: number;
+  connections: PrinterProfilePayload["connection_type"][];
+  note: string;
+};
+
+const PRINTER_PRESETS: PrinterPreset[] = [
+  {
+    key: "xp-80",
+    label: "Xprinter XP-80 (80 mm)",
+    brand: "Xprinter",
+    model: "XP-80",
+    capability: "ESC_POS",
+    paper_width_mm: 80,
+    connections: ["USB", "BLUETOOTH", "NETWORK", "BROWSER"],
+    note: "ESC/POS 80 mm. USB/Bluetooth via pilote système ; Ethernet/Wi-Fi via port 9100.",
+  },
+  {
+    key: "xp-58",
+    label: "Xprinter XP-58 (58 mm)",
+    brand: "Xprinter",
+    model: "XP-58",
+    capability: "ESC_POS",
+    paper_width_mm: 58,
+    connections: ["USB", "BLUETOOTH", "NETWORK", "BROWSER"],
+    note: "ESC/POS 58 mm, 32 colonnes. Idéal pour tickets courts.",
+  },
+  {
+    key: "xp-p300",
+    label: "Xprinter XP-P300 portable (58 mm)",
+    brand: "Xprinter",
+    model: "XP-P300",
+    capability: "ESC_POS",
+    paper_width_mm: 58,
+    connections: ["USB", "BLUETOOTH", "BROWSER"],
+    note: "Portable USB/Bluetooth. Le navigateur imprime via le pilote/virtual COM du poste.",
+  },
+  {
+    key: "hp-p1102",
+    label: "HP LaserJet P1102 (USB, A4/A5)",
+    brand: "HP",
+    model: "LaserJet P1102",
+    capability: "HTML",
+    paper_width_mm: 210,
+    connections: ["USB", "BROWSER"],
+    note: "P1102 : USB 2.0 uniquement, pas de Wi-Fi ni Bluetooth. A4/A5 via pilote Windows.",
+  },
+  {
+    key: "hp-p1102w",
+    label: "HP LaserJet P1102w (USB/Wi-Fi, A4/A5)",
+    brand: "HP",
+    model: "LaserJet P1102w",
+    capability: "HTML",
+    paper_width_mm: 210,
+    connections: ["USB", "NETWORK", "BROWSER"],
+    note: "P1102w : USB 2.0 + Wi-Fi 802.11b/g. Le pilote système reste obligatoire.",
+  },
+  {
+    key: "generic-browser",
+    label: "Imprimante système générique",
+    brand: "",
+    model: "",
+    capability: "HTML",
+    paper_width_mm: 210,
+    connections: ["BROWSER", "USB", "NETWORK", "PDF"],
+    note: "Utilise le pilote installé et la boîte de dialogue du navigateur.",
+  },
+];
+
 function defaultPrinterForm(): PrinterProfilePayload {
-  return { name: "", brand: "Xprinter", model: "", connection_type: "USB", capability: "ESC_POS", paper_width_mm: 80, is_default: false, status: "ACTIVE", connection_config: {} };
+  return { name: "", brand: "Xprinter", model: "XP-80", connection_type: "USB", capability: "ESC_POS", paper_width_mm: 80, is_default: false, status: "ACTIVE", connection_config: {} };
+}
+
+function printerFamilyFromForm(form: PrinterProfilePayload): "XPRINTER" | "HP" | "GENERIC" {
+  const label = `${form.brand || ""} ${form.model || ""}`.trim().toLowerCase();
+  if (label.includes("xprinter") || label.startsWith("xp-") || label.includes(" xp-")) return "XPRINTER";
+  if (label.includes("hp") || label.includes("laserjet")) return "HP";
+  return "GENERIC";
+}
+
+function buildTestPayload(settings: PrintingSettings, paperWidth: number, paperFormat: PaperFormat): InvoicePrintPayload {
+  const now = new Date().toISOString();
+  return {
+    document_type: "INVOICE",
+    document_id: 0,
+    number: "TEST-PRINT-001",
+    issued_at: now,
+    currency: "XOF",
+    seller: {
+      name: settings.company_name || "Mon commerce",
+      address: settings.company_address,
+      phone: settings.company_phone,
+      email: settings.company_email,
+      tax_id: settings.tax_id,
+      logo_url: settings.logo_url,
+    },
+    customer: { name: "Aïssata Traoré", phone: "000000000", address: "Adresse test" },
+    lines: [
+      {
+        name: "Produit avec un nom très long pour vérifier le retour à la ligne automatique",
+        description: "Ligne de test",
+        unit: "pcs",
+        quantity: "1",
+        unit_price: "15000000",
+        discount: "0",
+        total: "15000000",
+      },
+      {
+        name: "Sac de riz 50 kg",
+        description: "Montant élevé",
+        unit: "pcs",
+        quantity: "2",
+        unit_price: "1250000",
+        discount: "0",
+        total: "2500000",
+      },
+    ],
+    totals: {
+      total: "17500000",
+      paid: "5000000",
+      paid_at_issue: "5000000",
+      remaining: "12500000",
+      remaining_at_issue: "12500000",
+      status: "Partiellement payée",
+      payment_modes: ["ESPECES", "WAVE"],
+    },
+    meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: false },
+    rendering: {
+      paper_format: paperFormat,
+      paper_width_mm: paperWidth,
+      margin_mm: settings.margin_mm,
+      font_size: settings.font_size,
+      line_spacing: Number(settings.line_spacing || 1.3),
+      header_color: settings.header_color,
+      accent_color: settings.accent_color,
+      footer_text: settings.footer_text,
+      show_footer_message: settings.show_footer_message,
+      show_logo: settings.show_logo,
+      show_tax_id: settings.show_tax_id,
+    },
+  };
 }
 
 function fmtDate(v: string | null | undefined) {
@@ -56,6 +208,7 @@ export function PrintingSettingsPage() {
   const [configText, setConfigText] = useState("{}");
   const [savingPrinter, setSavingPrinter] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [testingPrinterId, setTestingPrinterId] = useState<number | null>(null);
   const [logoFile, setLogoFile] = useState<File | null>(null);
 
   const load = useCallback(async () => {
@@ -87,6 +240,106 @@ export function PrintingSettingsPage() {
     setPrinterModalOpen(true);
   };
 
+  const connectionConfig = useMemo<Record<string, unknown>>(() => {
+    if (!configText.trim()) return {};
+    try {
+      const parsed: unknown = JSON.parse(configText);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }, [configText]);
+
+  const setConfigValue = (key: string, value: unknown) => {
+    const next = { ...connectionConfig };
+    if (value === "" || value === null || value === undefined) delete next[key];
+    else next[key] = value;
+    setConfigText(JSON.stringify(next, null, 2));
+  };
+
+  const family = printerFamilyFromForm(form);
+  const modelLabel = `${form.model || ""}`.toLowerCase();
+  const isP1102WithoutWifi = family === "HP" && modelLabel.includes("p1102") && !modelLabel.includes("p1102w");
+  const availableConnections: PrinterProfilePayload["connection_type"][] = family === "HP"
+    ? (isP1102WithoutWifi ? ["USB", "BROWSER"] : ["USB", "NETWORK", "BROWSER"])
+    : family === "XPRINTER"
+      ? ["USB", "BLUETOOTH", "NETWORK", "BROWSER"]
+      : ["USB", "BLUETOOTH", "NETWORK", "BROWSER", "PDF"];
+  const availableWidths = family === "HP" ? [210, 148] : family === "XPRINTER" ? [58, 80] : [58, 80, 148, 210];
+  const availableCapabilities: PrinterProfilePayload["capability"][] = family === "HP"
+    ? ["HTML", "PDF"]
+    : family === "XPRINTER"
+      ? ["ESC_POS", "IMAGE_RASTER", "HTML"]
+      : ["ESC_POS", "HTML", "PDF", "IMAGE_RASTER"];
+  const presetNote = PRINTER_PRESETS.find((p) => p.brand === form.brand && p.model === form.model)?.note;
+
+  const applyPreset = (key: string) => {
+    const preset = PRINTER_PRESETS.find((p) => p.key === key);
+    if (!preset) return;
+    const connection_type = preset.connections.includes(form.connection_type) ? form.connection_type : preset.connections[0];
+    setForm((prev) => ({
+      ...prev,
+      brand: preset.brand,
+      model: preset.model,
+      capability: preset.capability,
+      paper_width_mm: preset.paper_width_mm,
+      connection_type,
+    }));
+    if (connection_type === "NETWORK" && !connectionConfig.host) {
+      const next = { ...connectionConfig, port: Number(connectionConfig.port) || 9100 };
+      setConfigText(JSON.stringify(next, null, 2));
+    }
+  };
+
+  const testFormatForWidth = (width: number): PaperFormat =>
+    width === 58 ? "THERMAL_58" : width === 80 ? "THERMAL_80" : width === 148 ? "A5" : "A4";
+
+  const runClientTestPrint = async (printer: PrinterProfile | null) => {
+    if (!settings) return;
+    const fallbackWidth = PAPER_OPTIONS.find((x) => x.value === settings.paper_format)?.width ?? 80;
+    const width = printer?.paper_width_mm && [58, 80, 148, 210].includes(printer.paper_width_mm) ? printer.paper_width_mm : fallbackWidth;
+    const result = await printInvoiceInBrowser(buildTestPayload(settings, width, testFormatForWidth(width)));
+    if (result.ok) setNotice("Test ticket envoyé au pilote navigateur. Confirmez le résultat physique sur l'imprimante.");
+    else if (result.code === "POPUP_BLOCKED") setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups ou réessayez.");
+    else setError(`Impossible de lancer l'impression : ${result.message}`);
+  };
+
+  const onTestPrinterPrint = async (p: PrinterProfile | null) => {
+    if (!settings) return;
+    setError(null);
+    setNotice(null);
+    setTestingPrinterId(p?.id ?? -1);
+    try {
+      if (p?.can_test_remotely) {
+        try {
+          const res = await testPrinterPrint(p.id);
+          if (res.ok) setNotice(`${res.message}${res.bytes ? ` (${res.bytes} octets)` : ""}`);
+          else setError(res.message);
+          await load();
+        } catch (e) { setError(getApiError(e).message); }
+        return;
+      }
+      await runClientTestPrint(p);
+    } finally {
+      setTestingPrinterId(null);
+    }
+  };
+
+  const onTestConnection = async (p: PrinterProfile) => {
+    setError(null);
+    setNotice(null);
+    if (!p.can_test_remotely) {
+      setNotice(`Le profil "${p.name}" (${p.transport || p.connection_type}) ne peut pas être vérifié à distance. Utilisez « Test ticket » depuis le poste où le pilote est installé.`);
+      return;
+    }
+    try {
+      const res = await testPrinterConnection(p.id);
+      if (res.ok) setNotice(`${res.message}${res.latency_ms ? ` (${res.latency_ms} ms)` : ""}`);
+      else setError(res.message);
+      await load();
+    } catch (e) { setError(getApiError(e).message); }
+  };
+
   const savePrinter = async () => {
     setSavingPrinter(true); setError(null); setNotice(null);
     try {
@@ -109,45 +362,10 @@ export function PrintingSettingsPage() {
     try { await setDefaultPrinter(p.id); setNotice(`"${p.name}" définie comme imprimante par défaut.`); await load(); } catch (e) { setError(getApiError(e).message); }
   };
 
-  const onTestConnection = async (p: PrinterProfile) => {
-    try {
-      await touchPrinter(p.id);
-      setNotice(`Profil "${p.name}" vérifié. Pour USB/Bluetooth/Réseau, le test d'impression réel dépend du canal supporté par le poste.`);
-      await load();
-    } catch (e) { setError(getApiError(e).message); }
-  };
-
   const onTestPrint = async () => {
     if (!settings) return;
-    setError(null);
-    setNotice(null);
-    const now = new Date().toISOString();
     const defaultPrinter = printers.find((p) => p.id === settings.default_printer) || printers.find((p) => p.is_default) || printers[0] || null;
-    const profileWidth = defaultPrinter?.paper_width_mm;
-    const testPaperWidth = profileWidth === 58 || profileWidth === 80
-      ? profileWidth
-      : (PAPER_OPTIONS.find((x) => x.value === settings.paper_format)?.width ?? 80);
-    const testPaperFormat: PaperFormat = testPaperWidth === 58 ? "THERMAL_58" : testPaperWidth === 80 ? "THERMAL_80" : settings.paper_format;
-    const payload = {
-      document_type: "INVOICE" as const,
-      document_id: 0,
-      number: "TEST-PRINT-001",
-      issued_at: now,
-      currency: "XOF",
-      seller: { name: settings.company_name || "Mon commerce", address: settings.company_address, phone: settings.company_phone, email: settings.company_email, tax_id: settings.tax_id, logo_url: settings.logo_url },
-      customer: { name: "Aïssata Traoré", phone: "000000000", address: "Adresse test" },
-      lines: [
-        { name: "Produit avec un nom très long pour vérifier le retour à la ligne automatique", description: "Ligne de test", unit: "pcs", quantity: "1", unit_price: "15000000", discount: "0", total: "15000000" },
-        { name: "Sac de riz 50 kg", description: "Montant élevé", unit: "pcs", quantity: "2", unit_price: "1250000", discount: "0", total: "2500000" },
-      ],
-      totals: { total: "17500000", paid: "5000000", paid_at_issue: "5000000", remaining: "12500000", remaining_at_issue: "12500000", status: "Partiellement payée", payment_modes: ["ESPECES", "WAVE"] },
-      meta: { sale_reference: "TEST", sale_status: "VALIDEE", is_paid: false },
-      rendering: { paper_format: testPaperFormat, paper_width_mm: testPaperWidth, margin_mm: settings.margin_mm, font_size: settings.font_size, line_spacing: Number(settings.line_spacing || 1.3), header_color: settings.header_color, accent_color: settings.accent_color, footer_text: settings.footer_text, show_footer_message: settings.show_footer_message, show_logo: settings.show_logo, show_tax_id: settings.show_tax_id },
-    };
-    const result = await printInvoiceInBrowser(payload);
-    if (result.ok) setNotice("Page de test envoyée à la boîte de dialogue d'impression.");
-    else if (result.code === "POPUP_BLOCKED") setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups ou réessayez.");
-    else setError(`Impossible de lancer l'impression : ${result.message}`);
+    await onTestPrinterPrint(defaultPrinter);
   };
 
   const saveSettings = async () => {
@@ -208,7 +426,7 @@ export function PrintingSettingsPage() {
       <PageHeader
         title="Impression & imprimantes"
         description="Gérez les imprimantes, le format des factures et l'historique des impressions."
-        actions={<div className="flex gap-2"><Button type="button" variant="outline" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Actualiser</Button><Button type="button" onClick={onTestPrint} disabled={!settings}><Printer className="h-4 w-4" />Test d'impression</Button></div>}
+        actions={<div className="flex gap-2"><Button type="button" variant="outline" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Actualiser</Button><Button type="button" onClick={() => void onTestPrint()} disabled={!settings || testingPrinterId !== null}><Printer className="h-4 w-4" />Test d'impression</Button></div>}
       />
       {error && <Alert variant="error">{error}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
@@ -218,7 +436,7 @@ export function PrintingSettingsPage() {
           <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
             <div>
               <h2 className="text-base font-semibold text-ink">Imprimantes enregistrées</h2>
-              <p className="mt-1 text-sm text-muted">Profils par boutique/utilisateur. Le canal réel dépend du poste et du navigateur.</p>
+              <p className="mt-1 text-sm text-muted">Profils du fournisseur. USB/Bluetooth passent par le pilote du poste ; le réseau ESC/POS est envoyé par le serveur.</p>
             </div>
             <Button type="button" onClick={openCreate}><Plus className="h-4 w-4" />Ajouter</Button>
           </div>
@@ -236,11 +454,16 @@ export function PrintingSettingsPage() {
                         <Badge tone={p.status === "ACTIVE" ? "success" : "neutral"}>{p.status}</Badge>
                       </div>
                       <p className="mt-1 text-sm text-muted">{[p.brand, p.model].filter(Boolean).join(" ") || "Modèle non précisé"}</p>
-                      <p className="mt-1 text-xs text-muted">{p.connection_type} · {p.capability} · {p.paper_width_mm}mm {p.last_seen_at ? `· vu ${fmtDate(p.last_seen_at)}` : ""}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        {p.family || "GENERIC"} · {p.transport || p.connection_type} · {p.capability} · {p.paper_width_mm}mm
+                        {p.can_test_remotely ? " · test réseau disponible" : " · test local requis"}
+                        {p.last_seen_at ? ` · vu ${fmtDate(p.last_seen_at)}` : ""}
+                      </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {!p.is_default && <Button type="button" size="sm" variant="outline" onClick={() => void onSetDefault(p)}><Star className="h-3.5 w-3.5" />Défaut</Button>}
-                      <Button type="button" size="sm" variant="outline" onClick={() => void onTestConnection(p)}><Wifi className="h-3.5 w-3.5" />Vérifier</Button>
+                      {p.can_test_remotely && <Button type="button" size="sm" variant="outline" onClick={() => void onTestConnection(p)}><Wifi className="h-3.5 w-3.5" />Vérifier</Button>}
+                      <Button type="button" size="sm" variant="outline" onClick={() => void onTestPrinterPrint(p)} disabled={testingPrinterId === p.id}><Printer className="h-3.5 w-3.5" />{testingPrinterId === p.id ? "Test..." : "Test ticket"}</Button>
                       <Button type="button" size="sm" variant="outline" onClick={() => openEdit(p)}>Modifier</Button>
                       <Button type="button" size="sm" variant="ghost" onClick={() => void onDeletePrinter(p)}><Trash2 className="h-3.5 w-3.5 text-red-500" /></Button>
                     </div>
@@ -331,42 +554,92 @@ export function PrintingSettingsPage() {
         )}
       </section>
 
-      <Modal open={printerModalOpen} onClose={() => setPrinterModalOpen(false)} title={editing ? "Modifier l'imprimante" : "Ajouter une imprimante"} description="Enregistrez le profil d'impression. L'envoi direct USB/Bluetooth ESC/POS dépend du matériel/navigateur." size="lg">
+      <Modal open={printerModalOpen} onClose={() => setPrinterModalOpen(false)} title={editing ? "Modifier l'imprimante" : "Ajouter une imprimante"} description="Choisissez un modèle. Le navigateur utilise le pilote installé ; seul le réseau Xprinter ESC/POS est transmis directement par le serveur." size="lg">
         <div className="space-y-3">
+          <div className="rounded-xl border border-border bg-surface p-3">
+            <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Modèle prédéfini</span>
+              <Select value="" onChange={(e) => applyPreset(e.target.value)}>
+                <option value="">Choisir un modèle...</option>
+                {PRINTER_PRESETS.map((preset) => <option key={preset.key} value={preset.key}>{preset.label}</option>)}
+              </Select>
+            </label>
+            {presetNote && <p className="mt-2 text-xs text-muted">{presetNote}</p>}
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm"><span className="mb-1 block font-medium text-ink">Nom affiché *</span><Input value={form.name} onChange={(e)=>setForm({...form, name:e.target.value})} placeholder="Ex: Caisse Xprinter 80mm" /></label>
-            <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marque</span><Input value={form.brand || ""} onChange={(e)=>setForm({...form, brand:e.target.value})} placeholder="Xprinter" /></label>
+            <label className="text-sm"><span className="mb-1 block font-medium text-ink">Marque</span><Input value={form.brand || ""} onChange={(e)=>setForm({...form, brand:e.target.value})} placeholder="Xprinter / HP" /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm"><span className="mb-1 block font-medium text-ink">Modèle</span><Input value={form.model || ""} onChange={(e)=>setForm({...form, model:e.target.value})} placeholder="XP-80 / XP-58..." /></label>
+            <label className="text-sm"><span className="mb-1 block font-medium text-ink">Modèle</span><Input value={form.model || ""} onChange={(e)=>setForm({...form, model:e.target.value})} placeholder="XP-80, P1102, P1102w..." /></label>
             <label className="text-sm"><span className="mb-1 block font-medium text-ink">Largeur papier (mm)</span>
               <Select value={String(form.paper_width_mm)} onChange={(e)=>setForm({...form, paper_width_mm:Number(e.target.value)})}>
-                <option value="58">58 mm</option><option value="80">80 mm</option><option value="148">148 mm (A5)</option><option value="210">210 mm (A4)</option>
+                {!availableWidths.includes(form.paper_width_mm) && <option value={form.paper_width_mm}>{form.paper_width_mm} mm (incompatible)</option>}
+                {availableWidths.map((width) => <option key={width} value={width}>{width} mm{PAPER_OPTIONS.find((o) => o.width === width)?.value === "A5" ? " (A5)" : PAPER_OPTIONS.find((o) => o.width === width)?.value === "A4" ? " (A4)" : ""}</option>)}
               </Select>
             </label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm"><span className="mb-1 block font-medium text-ink">Connexion</span>
-              <Select value={form.connection_type} onChange={(e)=>setForm({...form, connection_type:e.target.value as PrinterProfilePayload["connection_type"]})}>
-                <option value="USB">USB</option>
-                <option value="BLUETOOTH">Bluetooth</option>
-                <option value="NETWORK">Réseau (IP)</option>
-                <option value="BROWSER">Imprimante système (navigateur)</option>
-                <option value="PDF">PDF</option>
+              <Select value={form.connection_type} onChange={(e)=>{
+                const next = e.target.value as PrinterProfilePayload["connection_type"];
+                setForm({...form, connection_type:next});
+                if (next === "NETWORK" && !connectionConfig.port) setConfigValue("port", 9100);
+              }}>
+                {!availableConnections.includes(form.connection_type) && <option value={form.connection_type}>{form.connection_type} (incompatible)</option>}
+                {availableConnections.includes("USB") && <option value="USB">USB (pilote système)</option>}
+                {availableConnections.includes("BLUETOOTH") && <option value="BLUETOOTH">Bluetooth (pilote système)</option>}
+                {availableConnections.includes("NETWORK") && <option value="NETWORK">Réseau (IP)</option>}
+                {availableConnections.includes("BROWSER") && <option value="BROWSER">Imprimante système (navigateur)</option>}
+                {availableConnections.includes("PDF") && <option value="PDF">PDF</option>}
               </Select>
             </label>
             <label className="text-sm"><span className="mb-1 block font-medium text-ink">Capacité</span>
               <Select value={form.capability} onChange={(e)=>setForm({...form, capability:e.target.value as PrinterProfilePayload["capability"]})}>
-                <option value="ESC_POS">ESC/POS (ticket thermique)</option>
-                <option value="HTML">HTML</option>
-                <option value="PDF">PDF</option>
-                <option value="IMAGE_RASTER">Raster image</option>
+                {!availableCapabilities.includes(form.capability) && <option value={form.capability}>{form.capability} (incompatible)</option>}
+                {availableCapabilities.includes("ESC_POS") && <option value="ESC_POS">ESC/POS (ticket thermique)</option>}
+                {availableCapabilities.includes("HTML") && <option value="HTML">HTML / pilote système</option>}
+                {availableCapabilities.includes("PDF") && <option value="PDF">PDF</option>}
+                {availableCapabilities.includes("IMAGE_RASTER") && <option value="IMAGE_RASTER">Raster image</option>}
               </Select>
             </label>
           </div>
-          <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Configuration technique (JSON, sans secret)</span>
-            <Textarea value={configText} onChange={(e)=>setConfigText(e.target.value)} rows={5} placeholder='{"ip":"192.168.1.50","port":9100}' />
-            <span className="mt-1 block text-xs text-muted">Exemples: IP/port réseau, nom système, notes. Ne pas mettre de mot de passe/token.</span>
+
+          {form.connection_type === "NETWORK" && (
+            <div className="rounded-xl border border-border p-3 space-y-2">
+              <p className="text-sm font-medium text-ink">Connexion réseau</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Adresse IP locale</span>
+                  <Input value={String(connectionConfig.host ?? connectionConfig.ip ?? "")} onChange={(e)=>setConfigValue("host", e.target.value)} placeholder="192.168.1.50" />
+                </label>
+                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Port</span>
+                  <Input type="number" min={1} max={65535} value={Number(connectionConfig.port ?? 9100)} onChange={(e)=>setConfigValue("port", Number(e.target.value))} />
+                </label>
+              </div>
+              {family === "XPRINTER" && (
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={connectionConfig.cut !== false} onChange={(e)=>setConfigValue("cut", e.target.checked)} />Couper automatiquement le ticket</label>
+              )}
+              <p className="text-xs text-muted">IP privée uniquement. Xprinter : ESC/POS port 9100. HP P1102w : le pilote système reste obligatoire.</p>
+            </div>
+          )}
+
+          {!(form.connection_type === "NETWORK" && family === "XPRINTER") && form.connection_type !== "PDF" && (
+            <div className="rounded-xl border border-border p-3 space-y-2">
+              <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Nom exact du pilote système</span>
+                <Input value={String(connectionConfig.system_printer_name ?? "")} onChange={(e)=>setConfigValue("system_printer_name", e.target.value)} placeholder="Xprinter XP-80C / HP LaserJet P1102" />
+              </label>
+              {form.connection_type === "BLUETOOTH" && (
+                <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Adresse Bluetooth (référence)</span>
+                  <Input value={String(connectionConfig.bluetooth_address ?? "")} onChange={(e)=>setConfigValue("bluetooth_address", e.target.value)} placeholder="XX:XX:XX:XX:XX:XX" />
+                </label>
+              )}
+              <p className="text-xs text-muted">Le navigateur ne peut pas envoyer de raw USB/Bluetooth : l'impression passe par le pilote Windows/OS. Le nom sert de référence, pas de sélection automatique.</p>
+            </div>
+          )}
+
+          <label className="text-sm block"><span className="mb-1 block font-medium text-ink">Configuration technique (JSON avancé, sans secret)</span>
+            <Textarea value={configText} onChange={(e)=>setConfigText(e.target.value)} rows={5} placeholder='{"host":"192.168.1.50","port":9100,"cut":true}' />
+            <span className="mt-1 block text-xs text-muted">Aucun mot de passe/token. Les champs ci-dessus mettent à jour ce JSON.</span>
           </label>
           <div className="flex flex-wrap gap-4 text-sm">
             <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(form.is_default)} onChange={(e)=>setForm({...form, is_default:e.target.checked})} />Définir par défaut</label>

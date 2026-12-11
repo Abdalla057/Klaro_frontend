@@ -1,6 +1,8 @@
 ﻿export type PrinterConnectionType = "BROWSER" | "USB" | "BLUETOOTH" | "NETWORK" | "PDF";
 export type PrinterCapability = "PDF" | "HTML" | "ESC_POS" | "IMAGE_RASTER";
 export type PrinterStatus = "ACTIVE" | "INACTIVE";
+export type PrinterFamily = "XPRINTER" | "HP" | "GENERIC";
+export type PrinterTransport = "BROWSER_DIALOG" | "NETWORK_ESC_POS" | "PDF";
 export type PaperFormat = "A4" | "A5" | "THERMAL_80" | "THERMAL_58";
 export type PrintJobStatus = "PENDING" | "SENDING" | "SENT" | "PRINTED_CONFIRMED" | "FAILED" | "CANCELLED";
 export type PrintDocumentType = "INVOICE" | "RECEIPT" | "SALE_SUMMARY";
@@ -16,9 +18,32 @@ export interface PrinterProfile {
   is_default: boolean;
   status: PrinterStatus;
   connection_config: Record<string, unknown>;
+  family?: PrinterFamily;
+  transport?: PrinterTransport;
+  can_test_remotely?: boolean;
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PrinterTestConnectionResult {
+  ok: boolean;
+  supported: boolean;
+  transport: PrinterTransport;
+  host?: string;
+  port?: number;
+  latency_ms?: number;
+  message: string;
+}
+
+export interface PrinterTestPrintResult {
+  ok: boolean;
+  transport: PrinterTransport;
+  host?: string;
+  port?: number;
+  bytes?: number;
+  latency_ms?: number;
+  message: string;
 }
 
 export interface PrinterProfilePayload {
@@ -64,6 +89,8 @@ export interface PrintJob {
   id: number;
   printer: number | null;
   printer_name: string | null;
+  printer_family?: PrinterFamily;
+  transport?: PrinterTransport;
   document_type: PrintDocumentType;
   document_id: number;
   document_number: string;
