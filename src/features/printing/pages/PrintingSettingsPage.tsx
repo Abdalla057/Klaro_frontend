@@ -28,11 +28,13 @@ import type {
   InvoicePrintPayload,
   PaperFormat,
   PrintJob,
+  PrintOrientation,
   PrinterProfile,
   PrinterProfilePayload,
   PrintingSettings,
 } from "../../../types/printing";
 import { printInvoiceInBrowser } from "../utils/invoiceTemplate";
+import { printerOrientation } from "../engine/printerIdentity";
 
 const PAPER_OPTIONS: { value: PaperFormat; label: string; width: number }[] = [
   { value: "THERMAL_80", label: "Ticket thermique 80 mm", width: 80 },
@@ -126,7 +128,7 @@ function printerFamilyFromForm(form: PrinterProfilePayload): "XPRINTER" | "HP" |
   return "GENERIC";
 }
 
-function buildTestPayload(settings: PrintingSettings, paperWidth: number, paperFormat: PaperFormat): InvoicePrintPayload {
+function buildTestPayload(settings: PrintingSettings, paperWidth: number, paperFormat: PaperFormat, orientation: PrintOrientation): InvoicePrintPayload {
   const now = new Date().toISOString();
   return {
     document_type: "INVOICE",
@@ -176,6 +178,7 @@ function buildTestPayload(settings: PrintingSettings, paperWidth: number, paperF
     rendering: {
       paper_format: paperFormat,
       paper_width_mm: paperWidth,
+      orientation,
       margin_mm: settings.margin_mm,
       font_size: settings.font_size,
       line_spacing: Number(settings.line_spacing || 1.3),
@@ -298,7 +301,7 @@ export function PrintingSettingsPage() {
     if (!settings) return;
     const fallbackWidth = PAPER_OPTIONS.find((x) => x.value === settings.paper_format)?.width ?? 80;
     const width = printer?.paper_width_mm && [58, 80, 148, 210].includes(printer.paper_width_mm) ? printer.paper_width_mm : fallbackWidth;
-    const result = await printInvoiceInBrowser(buildTestPayload(settings, width, testFormatForWidth(width)));
+    const result = await printInvoiceInBrowser(buildTestPayload(settings, width, testFormatForWidth(width), printerOrientation(printer, settings.orientation)));
     if (result.ok) setNotice("Test ticket envoyé au pilote navigateur. Confirmez le résultat physique sur l'imprimante.");
     else if (result.code === "POPUP_BLOCKED") setError("La fenêtre d'impression a été bloquée par le navigateur. Autorisez les pop-ups ou réessayez.");
     else setError(`Impossible de lancer l'impression : ${result.message}`);
@@ -377,6 +380,7 @@ export function PrintingSettingsPage() {
         const fd = new FormData();
         const entries: Record<string, unknown> = {
           paper_format: settings.paper_format,
+          orientation: settings.orientation,
           company_name: settings.company_name,
           company_address: settings.company_address,
           company_phone: settings.company_phone,
@@ -481,7 +485,7 @@ export function PrintingSettingsPage() {
           </div>
           {settings && (
             <div className="mt-4 space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Imprimante par défaut</span>
                   <Select value={settings.default_printer ? String(settings.default_printer) : ""} onChange={(e) => setSettings({ ...settings, default_printer: e.target.value ? Number(e.target.value) : null })}>
                     <option value="">Aucune (navigateur)</option>
@@ -497,6 +501,19 @@ export function PrintingSettingsPage() {
                     {PAPER_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </Select>
                   {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80") && <span className="mt-1 block text-xs text-muted">Pour Xprinter : échelle 100 %, marges aucune, papier rouleau {settings.paper_format === "THERMAL_58" ? "58 mm" : "80 mm"}.</span>}
+                </label>
+                <label className="text-sm"><span className="mb-1 block font-medium text-ink">Orientation papier</span>
+                  <Select
+                    value={settings.orientation || "PORTRAIT"}
+                    disabled={settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80"}
+                    onChange={(e) => setSettings({ ...settings, orientation: e.target.value as PrintOrientation })}
+                  >
+                    <option value="PORTRAIT">Portrait</option>
+                    <option value="LANDSCAPE">Paysage</option>
+                  </Select>
+                  {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80")
+                    ? <span className="mt-1 block text-xs text-muted">Non applicable aux tickets thermiques.</span>
+                    : <span className="mt-1 block text-xs text-muted">A4/A5 paysage produit une page réellement horizontale.</span>}
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -604,6 +621,20 @@ export function PrintingSettingsPage() {
               </Select>
             </label>
           </div>
+
+          {family !== "XPRINTER" && (form.paper_width_mm === 210 || form.paper_width_mm === 148) && (
+            <div className="rounded-xl border border-border p-3 space-y-2">
+              <p className="text-sm font-medium text-ink">Orientation préférée</p>
+              <Select
+                value={String(connectionConfig.orientation ?? settings?.orientation ?? "PORTRAIT")}
+                onChange={(e) => setConfigValue("orientation", e.target.value)}
+              >
+                <option value="PORTRAIT">Portrait</option>
+                <option value="LANDSCAPE">Paysage</option>
+              </Select>
+              <p className="text-xs text-muted">Cette préférence est enregistrée sur ce profil et utilisée par défaut dans l'aperçu.</p>
+            </div>
+          )}
 
           {form.connection_type === "NETWORK" && (
             <div className="rounded-xl border border-border p-3 space-y-2">

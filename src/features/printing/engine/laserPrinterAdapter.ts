@@ -1,6 +1,6 @@
 import { ouvrirFacturePdf } from "../../../services/commerceService";
 import { printInvoiceInBrowser } from "../utils/invoiceTemplate";
-import { isLaserPrinter } from "./printerIdentity";
+import { isLaserPrinter, normalizePayloadForPrinter } from "./printerIdentity";
 import type { PrintEngineExecution, PrintEngineRequest, PrinterAdapter } from "./types";
 
 export const laserPrinterAdapter: PrinterAdapter = {
@@ -21,9 +21,10 @@ export const laserPrinterAdapter: PrinterAdapter = {
       };
     }
 
+    const payload = normalizePayloadForPrinter(request.payload, request.printer);
     if (request.printer?.connection_type === "PDF") {
       try {
-        await ouvrirFacturePdf(request.payload.document_id);
+        await ouvrirFacturePdf(payload.document_id, { orientation: payload.rendering.orientation });
         return {
           ok: true,
           adapter: "LASER",
@@ -45,7 +46,7 @@ export const laserPrinterAdapter: PrinterAdapter = {
       }
     }
 
-    const result = await printInvoiceInBrowser(request.payload);
+    const result = await printInvoiceInBrowser(payload);
     return { ok: result.ok, adapter: "LASER", transport: "BROWSER_DIALOG", result };
   },
 };

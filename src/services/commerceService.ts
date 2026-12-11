@@ -310,20 +310,25 @@ export async function getFacture(id: number): Promise<Facture> {
   return response.data;
 }
 
-export async function telechargerFacturePdf(id: number): Promise<Blob> {
+export interface FacturePdfOptions {
+  orientation?: "PORTRAIT" | "LANDSCAPE";
+}
+
+export async function telechargerFacturePdf(id: number, options: FacturePdfOptions = {}): Promise<Blob> {
   const response = await api.get<Blob>(`${BASE}/factures/${id}/pdf/`, {
     responseType: "blob",
+    params: { orientation: options.orientation ?? "PORTRAIT" },
   });
   return response.data;
 }
 
-export async function ouvrirFacturePdf(id: number): Promise<void> {
+export async function ouvrirFacturePdf(id: number, options: FacturePdfOptions = {}): Promise<void> {
   // Open synchronously to preserve user gesture; never use "noopener,noreferrer" feature string
   // because some browsers return null even when a tab opens.
   const fenetre = window.open("about:blank", "_blank");
   if (fenetre) fenetre.opener = null;
   try {
-    const blob = await telechargerFacturePdf(id);
+    const blob = await telechargerFacturePdf(id, options);
     const url = URL.createObjectURL(blob);
     if (fenetre) {
       fenetre.location.href = url;

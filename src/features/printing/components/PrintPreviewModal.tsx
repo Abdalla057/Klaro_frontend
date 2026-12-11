@@ -7,12 +7,12 @@ import { Alert } from "../../../shared/ui/alert";
 import { Badge } from "../../../shared/ui/badge";
 import { getApiError } from "../../../services/apiError";
 import { ouvrirFacturePdf } from "../../../services/commerceService";
-import { getInvoicePrintContext } from "../../../services/printingService";
-import type { InvoicePrintContext, PrintJob, PrinterProfile } from "../../../types/printing";
+import { getInvoicePrintContext, updatePrinter, updatePrintingSettings } from "../../../services/printingService";
+import type { InvoicePrintContext, PrintJob, PrintOrientation, PrinterProfile } from "../../../types/printing";
 import { renderInvoiceHtml } from "../utils/invoiceTemplate";
 import { executePrint, executeManualPrintWindow, getPrintManagerDeviceInfo } from "../engine/printEngine";
 import { enqueueInvoicePrint, markQueuedJob } from "../engine/printQueue";
-import { isNetworkEscPos, printerTransportLabel } from "../engine/printerIdentity";
+import { isNetworkEscPos, normalizeOrientation, normalizePayloadForPrinter, printerOrientation, printerTransportLabel } from "../engine/printerIdentity";
 
 type Props = {
   open: boolean;
@@ -31,6 +31,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   const [error, setError] = useState<string | null>(null);
   const [context, setContext] = useState<InvoicePrintContext | null>(null);
   const [printerId, setPrinterId] = useState<string>("");
+  const [orientationOverride, setOrientationOverride] = useState<PrintOrientation | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastJob, setLastJob] = useState<PrintJob | null>(null);
@@ -49,6 +50,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
           if (cancelled) return;
           setContext(data);
           const def = data.settings.default_printer || data.printers.find((p) => p.is_default)?.id || data.printers[0]?.id || null;
+          setOrientationOverride(null);
           setPrinterId(def ? String(def) : "");
         })
         .catch((e) => { if (!cancelled) setError(getApiError(e).message); })
@@ -62,19 +64,22 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     [context, printerId],
   );
 
+  const orientation = orientationOverride ?? printerOrientation(selectedPrinter, context?.settings.orientation);
+
   const effectivePayload = useMemo(() => {
     if (!context) return null;
-    const payload = { ...context.payload, rendering: { ...context.payload.rendering } };
-    const printerWidth = Number(selectedPrinter?.paper_width_mm) || 0;
-    if (printerWidth === 58 || printerWidth === 80) {
-      payload.rendering.paper_format = printerWidth === 58 ? "THERMAL_58" : "THERMAL_80";
-      payload.rendering.paper_width_mm = printerWidth;
-    } else if (printerWidth === 148 || printerWidth === 210) {
-      payload.rendering.paper_format = printerWidth === 148 ? "A5" : "A4";
-      payload.rendering.paper_width_mm = printerWidth;
+    const payload = normalizePayloadForPrinter(context.payload, selectedPrinter);
+    if (payload.rendering.paper_format === "THERMAL_58" || payload.rendering.paper_format === "THERMAL_80") {
+      return payload;
     }
-    return payload;
-  }, [context, selectedPrinter]);
+    return {
+      ...payload,
+      rendering: {
+        ...payload.rendering,
+        orientation,
+      },
+    };
+  }, [context, selectedPrinter, orientation]);
 
   const html = useMemo(() => (effectivePayload ? renderInvoiceHtml(effectivePayload) : ""), [effectivePayload]);
 
@@ -112,11 +117,30 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     }
   };
 
+  const persistOrientation = async () => {
+    if (!context || !effectivePayload) return;
+    if (effectivePayload.rendering.paper_format === "THERMAL_58" || effectivePayload.rendering.paper_format === "THERMAL_80") return;
+    try {
+      if (selectedPrinter) {
+        if (normalizeOrientation(selectedPrinter.connection_config?.orientation) === orientation) return;
+        await updatePrinter(selectedPrinter.id, {
+          connection_config: { ...selectedPrinter.connection_config, orientation },
+        });
+      } else {
+        if (normalizeOrientation(context.settings.orientation) === orientation) return;
+        await updatePrintingSettings({ orientation });
+      }
+    } catch {
+      // La préférence ne doit jamais bloquer une impression demandée par l'utilisateur.
+    }
+  };
+
   const handleBrowserPrint = async () => {
     if (!context || !factureId || !effectivePayload) return;
     setBusy("print");
     setError(null);
     setNotice(null);
+    await persistOrientation();
     const job = await createJob();
     if (!job) {
       setBusy(null);
@@ -165,6 +189,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setError(null);
     setNotice(null);
     try {
+      await persistOrientation();
       const job = await createJob();
       if (!job) return;
       const result = executeManualPrintWindow(effectivePayload);
@@ -185,13 +210,14 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     setBusy("pdf");
     setError(null);
     setNotice(null);
+    await persistOrientation();
     const job = await createJob();
     if (!job) {
       setBusy(null);
       return;
     }
     try {
-      await ouvrirFacturePdf(factureId);
+      await ouvrirFacturePdf(factureId, { orientation });
       await markJob(job, "SENT", "PDF ouvert pour impression/téléchargement.");
       setNotice("PDF ouvert.");
     } catch (e) {
@@ -254,6 +280,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                 <p className="font-medium text-ink">Avant impression (confirmation)</p>
                 <p>Document: <span className="text-ink">{context.payload.number}</span></p>
                 <p>Format: <span className="text-ink">{fmt}{fmt?.includes("THERMAL") ? ` (${paperWidthMm}mm)` : ""}</span></p>
+                {!isThermal && <p>Orientation: <span className="text-ink">{orientation === "LANDSCAPE" ? "Paysage" : "Portrait"}</span></p>}
                 <p>Copies: <span className="text-ink">{context.settings.copies}</span></p>
                 <p>Marge: <span className="text-ink">{context.settings.margin_mm} mm</span></p>
                 <p>Transport: <span className="text-ink">{printerTransportLabel(selectedPrinter)}</span></p>
@@ -264,12 +291,12 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                   ? "Le ticket est généré et envoyé directement en ESC/POS par le serveur (port 9100). L'envoi ne vaut pas confirmation physique : vérifiez le papier puis confirmez."
                   : isThermal
                     ? "Dans la boîte de dialogue: choisissez l'imprimante Xprinter, taille papier 58mm/80mm (Roll Paper), marges Aucune, échelle 100% (désactiver « Ajuster à la page »). N'utilisez pas le PDF A4 pour un ticket thermique."
-                    : "Dans la boîte de dialogue: choisissez la HP LaserJet (P1102/P1102w), format A4/A5, échelle 100%. Le pilote Windows/OS doit être installé."}
+                    : `Dans la boîte de dialogue: choisissez la HP LaserJet (P1102/P1102w), format ${fmt === "A5" ? "A5" : "A4"}, orientation ${orientation === "LANDSCAPE" ? "paysage" : "portrait"}, échelle 100%. Le pilote Windows/OS doit être installé.`}
               </Alert>
 
               <div className="rounded-xl border border-border bg-surface p-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-muted">Profil (optionnel)</p>
-                <Select value={printerId} onChange={(e) => setPrinterId(e.target.value)} className="mt-2">
+                <Select value={printerId} onChange={(e) => { setOrientationOverride(null); setPrinterId(e.target.value); }} className="mt-2">
                   <option value="">Aucun profil</option>
                   {context.printers.map((p) => (
                     <option key={p.id} value={p.id}>{printerLabel(p)}</option>
@@ -281,6 +308,21 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
                     : "Le choix réel de l'imprimante se fait dans la boîte de dialogue système."}
                 </p>
               </div>
+
+              {!isThermal && (
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted">Orientation du document</p>
+                  <Select value={orientation} onChange={(e) => setOrientationOverride(e.target.value as PrintOrientation)} className="mt-2">
+                    <option value="PORTRAIT">Portrait (A4 vertical)</option>
+                    <option value="LANDSCAPE">Paysage (A4 horizontal)</option>
+                  </Select>
+                  <p className="mt-2 text-xs text-muted">
+                    {selectedPrinter
+                      ? "Enregistrée sur le profil de l'imprimante sélectionnée."
+                      : "Enregistrée comme préférence générale d'impression."}
+                  </p>
+                </div>
+              )}
 
               {lastJob && (
                 <div className="rounded-xl border border-border p-3 text-xs">
@@ -300,7 +342,7 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
             <div className="rounded-xl border border-border bg-white overflow-hidden">
               <div className="border-b border-border px-3 py-2 text-xs text-muted flex items-center justify-between">
                 <span>Aperçu (rendu imprimable)</span>
-                <span>{context.payload.number} · {fmt}</span>
+                <span>{context.payload.number} · {fmt}{!isThermal ? ` · ${orientation === "LANDSCAPE" ? "paysage" : "portrait"}` : ""}</span>
               </div>
               <div className="bg-slate-100 p-3 overflow-auto max-h-[65vh]">
                 <iframe title="Aperçu facture" srcDoc={html} className="mx-auto w-full bg-white shadow-sm" style={{ height: isThermal ? "70vh" : "75vh", maxWidth: isThermal ? `${Math.max(220, paperWidthMm * 4)}px` : "100%" }} />

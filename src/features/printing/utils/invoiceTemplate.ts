@@ -187,26 +187,70 @@ function thermalCss(layout: ThermalLayout): string {
   `;
 }
 
-function standardCss(r: InvoicePrintPayload["rendering"]): string {
-  const format: PaperFormat = r.paper_format;
-  const page = format === "A5" ? "A5 portrait" : "A4 portrait";
-  const pageMargin = format === "A5" ? Math.max(Number(r.margin_mm) || 0, 6) : Math.max(Number(r.margin_mm) || 0, 8);
-  const baseFont = clamp(Number(r.font_size) || 11, 9, 14);
-  const lineHeight = clamp(Number(r.line_spacing) || 1.35, 1.1, 1.8);
+type StandardLayout = {
+  paper: Extract<PaperFormat, "A4" | "A5">;
+  orientation: "portrait" | "landscape";
+  className: "document-a4" | "document-a5";
+  margin: number;
+  contentWidth: number;
+  contentHeight: number;
+  baseFont: number;
+  lineHeight: number;
+};
+
+function standardLayout(r: InvoicePrintPayload["rendering"]): StandardLayout {
+  const paper = r.paper_format === "A5" ? "A5" : "A4";
+  const orientation = String(r.orientation).toUpperCase() === "LANDSCAPE" ? "landscape" : "portrait";
+  const shortSide = paper === "A5" ? 148 : 210;
+  const longSide = paper === "A5" ? 210 : 297;
+  const pageWidth = orientation === "landscape" ? longSide : shortSide;
+  const pageHeight = orientation === "landscape" ? shortSide : longSide;
+  const requested = Number(r.margin_mm);
+  const margin = clamp(
+    Number.isFinite(requested) && requested > 0 ? requested : (paper === "A5" ? 10 : 12),
+    8,
+    20,
+  );
+  return {
+    paper,
+    orientation,
+    className: paper === "A5" ? "document-a5" : "document-a4",
+    margin,
+    contentWidth: pageWidth - margin * 2,
+    contentHeight: pageHeight - margin * 2,
+    baseFont: clamp(Number(r.font_size) || 11, 9, 14),
+    lineHeight: clamp(Number(r.line_spacing) || 1.35, 1.1, 1.8),
+  };
+}
+
+function standardCss(layout: StandardLayout): string {
+  const { paper, orientation, className, margin, contentWidth, contentHeight, baseFont, lineHeight } = layout;
   return `
-  @page { size: ${page}; margin: ${pageMargin}mm; }
+  @page { size: ${paper} ${orientation}; margin: ${margin}mm; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
+    width: auto;
+    min-height: 0;
     color: #0f172a;
+    background: #fff;
     font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
     font-size: ${baseFont}px;
     line-height: ${lineHeight};
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  body { width: auto; max-width: 100%; }
+  body { max-width: 100%; overflow-wrap: break-word; }
+  .${className} {
+    width: ${contentWidth}mm;
+    min-height: ${contentHeight}mm;
+    margin: 0 auto;
+    padding: 0;
+    box-sizing: border-box;
+    transform: none;
+    writing-mode: horizontal-tb;
+  }
   img { max-width: 100%; height: auto; }
   .muted { color: #475569; }
   .small { font-size: 0.86em; }
@@ -240,7 +284,8 @@ function standardCss(r: InvoicePrintPayload["rendering"]): string {
   .footer { margin-top: 14px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #475569; font-size: .86em; }
   .badge { display: inline-block; padding: 2px 6px; border-radius: 999px; background: #ecfdf5; color: #166534; font-size: .78em; font-weight: 700; }
   @media print {
-    html, body { margin: 0; }
+    html, body { width: auto; min-height: 0; margin: 0; padding: 0; }
+    .${className} { width: ${contentWidth}mm; min-height: ${contentHeight}mm; margin: 0; padding: 0; }
     .no-print { display: none !important; }
     tr, .totals-row, .block { break-inside: avoid; page-break-inside: avoid; }
   }
@@ -354,12 +399,14 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
     </tr>`;
   }).join("");
 
+  const layout = standardLayout(r);
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Facture ${esc(payload.number)}</title>
 <style>
-  ${standardCss(r)}
+  ${standardCss(layout)}
 </style></head><body>
+  <div class="${layout.className}">
   <div class="top">
     <div>
       ${logo}
@@ -400,6 +447,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
     ${payments ? `<div class="totals-row"><span class="t-label">Mode(s) de paiement</span><span class="t-value">${esc(payments)}</span></div>` : ""}
   </div>
   ${r.footer_text ? `<div class="footer">${esc(r.footer_text)}</div>` : ""}
+  </div>
 </body></html>`;
 }
 

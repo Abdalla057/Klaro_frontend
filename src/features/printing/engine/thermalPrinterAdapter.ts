@@ -1,23 +1,7 @@
-import type { InvoicePrintPayload, PrinterProfile } from "../../../types/printing";
 import { transmitPrintJob } from "../../../services/printingService";
 import { printInvoiceInBrowser } from "../utils/invoiceTemplate";
-import { isNetworkEscPos, isThermalPrinter } from "./printerIdentity";
+import { isNetworkEscPos, isThermalPrinter, normalizePayloadForPrinter } from "./printerIdentity";
 import type { PrintEngineExecution, PrintEngineRequest, PrinterAdapter } from "./types";
-
-function normalizeThermalPayload(payload: InvoicePrintPayload, printer: PrinterProfile | null): InvoicePrintPayload {
-  const width = printer?.paper_width_mm === 58 ? 58 : 80;
-  if (payload.rendering.paper_format === "THERMAL_58" || payload.rendering.paper_format === "THERMAL_80") {
-    return payload;
-  }
-  return {
-    ...payload,
-    rendering: {
-      ...payload.rendering,
-      paper_format: width === 58 ? "THERMAL_58" : "THERMAL_80",
-      paper_width_mm: width,
-    },
-  };
-}
 
 export const thermalPrinterAdapter: PrinterAdapter = {
   kind: "THERMAL",
@@ -70,7 +54,7 @@ export const thermalPrinterAdapter: PrinterAdapter = {
       }
     }
 
-    const payload = normalizeThermalPayload(request.payload, request.printer);
+    const payload = normalizePayloadForPrinter(request.payload, request.printer);
     const result = await printInvoiceInBrowser(payload);
     return { ok: result.ok, adapter: "THERMAL", transport: "BROWSER_DIALOG", result };
   },

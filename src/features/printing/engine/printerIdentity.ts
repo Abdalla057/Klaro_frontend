@@ -1,4 +1,4 @@
-import type { InvoicePrintPayload, PrinterFamily, PrinterProfile, PrinterTransport } from "../../../types/printing";
+import type { InvoicePrintPayload, PaperFormat, PrintOrientation, PrinterFamily, PrinterProfile, PrinterTransport } from "../../../types/printing";
 
 export function printerFamily(printer: PrinterProfile | null): PrinterFamily {
   if (!printer) return "GENERIC";
@@ -47,6 +47,48 @@ export function printerTransport(printer: PrinterProfile | null): PrinterTranspo
 
 export function payloadIsThermal(payload: InvoicePrintPayload): boolean {
   return payload.rendering.paper_format === "THERMAL_58" || payload.rendering.paper_format === "THERMAL_80";
+}
+
+export function normalizeOrientation(value: unknown): PrintOrientation {
+  return String(value).toUpperCase() === "LANDSCAPE" ? "LANDSCAPE" : "PORTRAIT";
+}
+
+export function printerOrientation(printer: PrinterProfile | null, fallback: unknown = "PORTRAIT"): PrintOrientation {
+  const configured = printer?.connection_config?.orientation;
+  return normalizeOrientation(configured ?? fallback);
+}
+
+export function documentPaper(printer: PrinterProfile | null, payload: InvoicePrintPayload): { format: Extract<PaperFormat, "A4" | "A5">; width: 210 | 148 } {
+  const width = Number(printer?.paper_width_mm);
+  if (width === 148) return { format: "A5", width: 148 };
+  if (width === 210) return { format: "A4", width: 210 };
+  if (payload.rendering.paper_format === "A5") return { format: "A5", width: 148 };
+  return { format: "A4", width: 210 };
+}
+
+export function normalizePayloadForPrinter(payload: InvoicePrintPayload, printer: PrinterProfile | null): InvoicePrintPayload {
+  if (isThermalPrinter(printer) || (!printer && payloadIsThermal(payload))) {
+    const width = printer?.paper_width_mm === 58 || (!printer && payload.rendering.paper_width_mm === 58) ? 58 : 80;
+    return {
+      ...payload,
+      rendering: {
+        ...payload.rendering,
+        paper_format: width === 58 ? "THERMAL_58" : "THERMAL_80",
+        paper_width_mm: width,
+      },
+    };
+  }
+
+  const paper = documentPaper(printer, payload);
+  return {
+    ...payload,
+    rendering: {
+      ...payload.rendering,
+      paper_format: paper.format,
+      paper_width_mm: paper.width,
+      orientation: printerOrientation(printer, payload.rendering.orientation),
+    },
+  };
 }
 
 export function printerDisplayLabel(printer: PrinterProfile | null): string {

@@ -4,6 +4,7 @@ export type PrinterStatus = "ACTIVE" | "INACTIVE";
 export type PrinterFamily = "XPRINTER" | "HP" | "GENERIC";
 export type PrinterTransport = "BROWSER_DIALOG" | "NETWORK_ESC_POS" | "PDF";
 export type PaperFormat = "A4" | "A5" | "THERMAL_80" | "THERMAL_58";
+export type PrintOrientation = "PORTRAIT" | "LANDSCAPE";
 export type PrintJobStatus = "PENDING" | "SENDING" | "SENT" | "PRINTED_CONFIRMED" | "FAILED" | "CANCELLED";
 export type PrintDocumentType = "INVOICE" | "RECEIPT" | "SALE_SUMMARY";
 
@@ -63,6 +64,7 @@ export interface PrintingSettings {
   default_printer: number | null;
   default_printer_detail: PrinterProfile | null;
   paper_format: PaperFormat;
+  orientation: PrintOrientation;
   company_name: string;
   company_address: string;
   company_phone: string;
@@ -157,6 +159,7 @@ export interface InvoicePrintPayload {
   rendering: {
     paper_format: PaperFormat;
     paper_width_mm: number;
+    orientation?: PrintOrientation;
     margin_mm: number;
     font_size: number;
     line_spacing: number;
