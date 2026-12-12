@@ -504,8 +504,8 @@ export function PrintingSettingsPage() {
                 </label>
                 <label className="text-sm"><span className="mb-1 block font-medium text-ink">Orientation papier</span>
                   <Select
-                    value={settings.orientation || "PORTRAIT"}
-                    disabled={settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80"}
+                    value={settings.paper_format === "A4" ? "LANDSCAPE" : (settings.orientation || "PORTRAIT")}
+                    disabled={settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80" || settings.paper_format === "A4"}
                     onChange={(e) => setSettings({ ...settings, orientation: e.target.value as PrintOrientation })}
                   >
                     <option value="PORTRAIT">Portrait</option>
@@ -513,7 +513,9 @@ export function PrintingSettingsPage() {
                   </Select>
                   {(settings.paper_format === "THERMAL_58" || settings.paper_format === "THERMAL_80")
                     ? <span className="mt-1 block text-xs text-muted">Non applicable aux tickets thermiques.</span>
-                    : <span className="mt-1 block text-xs text-muted">A4/A5 paysage produit une page réellement horizontale.</span>}
+                    : settings.paper_format === "A4"
+                      ? <span className="mt-1 block text-xs text-muted">A4 fixe en 297 × 210 mm : en-tête et pied de page sur l'axe 210 mm, articles sur 297 mm.</span>
+                      : <span className="mt-1 block text-xs text-muted">A5 paysage produit une page réellement horizontale.</span>}
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">

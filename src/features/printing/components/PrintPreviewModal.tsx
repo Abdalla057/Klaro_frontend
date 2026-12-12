@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, Printer, Send } from "lucide-react";
 import { Modal } from "../../../shared/ui/modal";
 import { Button } from "../../../shared/ui/button/button";
@@ -12,7 +12,7 @@ import type { InvoicePrintContext, PrintJob, PrintOrientation, PrinterProfile } 
 import { renderInvoiceHtml } from "../utils/invoiceTemplate";
 import { executePrint, executeManualPrintWindow, getPrintManagerDeviceInfo } from "../engine/printEngine";
 import { enqueueInvoicePrint, markQueuedJob } from "../engine/printQueue";
-import { isNetworkEscPos, normalizeOrientation, normalizePayloadForPrinter, printerOrientation, printerTransportLabel } from "../engine/printerIdentity";
+import { documentOrientationFor, isNetworkEscPos, normalizeOrientation, normalizePayloadForPrinter, printerOrientation, printerTransportLabel } from "../engine/printerIdentity";
 
 type Props = {
   open: boolean;
@@ -24,6 +24,62 @@ type Props = {
 function printerLabel(p: PrinterProfile) {
   const bits = [p.name, p.brand, p.model].filter(Boolean);
   return `${bits.join(" - ")} (${p.paper_width_mm ? `${p.paper_width_mm}mm` : "format"})`;
+}
+
+function ScaledInvoicePreview({
+  html,
+  pageWidthMm,
+  pageHeightMm,
+}: {
+  html: string;
+  pageWidthMm: number;
+  pageHeightMm: number;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [measuredHeightPx, setMeasuredHeightPx] = useState(0);
+  const pageWidthPx = (pageWidthMm * 96) / 25.4;
+  const pageHeightPx = (pageHeightMm * 96) / 25.4;
+  const contentHeightPx = Math.max(pageHeightPx, measuredHeightPx);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      setScale(el.clientWidth > 0 ? Math.min(1, el.clientWidth / pageWidthPx) : 1);
+    };
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(update);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [pageWidthPx]);
+
+  return (
+    <div ref={containerRef} className="w-full overflow-hidden" style={{ height: contentHeightPx * scale }}>
+      <iframe
+        title="Aperçu facture"
+        srcDoc={html}
+        onLoad={(event) => {
+          const doc = event.currentTarget.contentDocument;
+          if (!doc) return;
+          setMeasuredHeightPx(doc.documentElement.scrollHeight);
+        }}
+        style={{
+          width: pageWidthPx,
+          height: contentHeightPx,
+          transform: `scale(${scale})`,
+          transformOrigin: "top left",
+          border: 0,
+          background: "#fff",
+          display: "block",
+        }}
+      />
+    </div>
+  );
 }
 
 export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Props) {
@@ -64,22 +120,30 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
     [context, printerId],
   );
 
-  const orientation = orientationOverride ?? printerOrientation(selectedPrinter, context?.settings.orientation);
+  const basePayload = useMemo(
+    () => (context ? normalizePayloadForPrinter(context.payload, selectedPrinter) : null),
+    [context, selectedPrinter],
+  );
+
+  const basePaper: "A4" | "A5" = basePayload?.rendering.paper_format === "A5" ? "A5" : "A4";
+  const orientation = documentOrientationFor(
+    basePaper,
+    orientationOverride ?? printerOrientation(selectedPrinter, context?.settings.orientation),
+  );
 
   const effectivePayload = useMemo(() => {
-    if (!context) return null;
-    const payload = normalizePayloadForPrinter(context.payload, selectedPrinter);
-    if (payload.rendering.paper_format === "THERMAL_58" || payload.rendering.paper_format === "THERMAL_80") {
-      return payload;
+    if (!basePayload) return null;
+    if (basePayload.rendering.paper_format === "THERMAL_58" || basePayload.rendering.paper_format === "THERMAL_80") {
+      return basePayload;
     }
     return {
-      ...payload,
+      ...basePayload,
       rendering: {
-        ...payload.rendering,
+        ...basePayload.rendering,
         orientation,
       },
     };
-  }, [context, selectedPrinter, orientation]);
+  }, [basePayload, orientation]);
 
   const html = useMemo(() => (effectivePayload ? renderInvoiceHtml(effectivePayload) : ""), [effectivePayload]);
 
@@ -120,6 +184,8 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   const persistOrientation = async () => {
     if (!context || !effectivePayload) return;
     if (effectivePayload.rendering.paper_format === "THERMAL_58" || effectivePayload.rendering.paper_format === "THERMAL_80") return;
+    // Le format A4 est toujours rendu en 297 x 210 mm : aucune préférence à enregistrer.
+    if (effectivePayload.rendering.paper_format === "A4") return;
     try {
       if (selectedPrinter) {
         if (normalizeOrientation(selectedPrinter.connection_config?.orientation) === orientation) return;
@@ -265,6 +331,9 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
   const isThermal = fmt === "THERMAL_58" || fmt === "THERMAL_80";
   const paperWidthMm = effectivePayload?.rendering.paper_width_mm || 80;
   const networkEscPos = isNetworkEscPos(selectedPrinter);
+  const isA4 = fmt === "A4";
+  const previewPageWidthMm = isA4 ? 297 : orientation === "LANDSCAPE" ? 210 : 148;
+  const previewPageHeightMm = isA4 ? 210 : orientation === "LANDSCAPE" ? 148 : 210;
 
   return (
     <Modal open={open} onClose={onClose} title="Imprimer la facture" description={context?.payload.number ? `Facture ${context.payload.number}` : "Aperçu avant impression"} size="xl">
@@ -312,15 +381,23 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
               {!isThermal && (
                 <div className="rounded-xl border border-border bg-surface p-3">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted">Orientation du document</p>
-                  <Select value={orientation} onChange={(e) => setOrientationOverride(e.target.value as PrintOrientation)} className="mt-2">
-                    <option value="PORTRAIT">Portrait (A4 vertical)</option>
-                    <option value="LANDSCAPE">Paysage (A4 horizontal)</option>
-                  </Select>
-                  <p className="mt-2 text-xs text-muted">
-                    {selectedPrinter
-                      ? "Enregistrée sur le profil de l'imprimante sélectionnée."
-                      : "Enregistrée comme préférence générale d'impression."}
-                  </p>
+                  {isA4 ? (
+                    <p className="mt-2 text-xs text-muted">
+                      A4 documentaire : page de <span className="text-ink">297 × 210 mm</span>. En-tête et pied de page sur l'axe de 210 mm, articles répartis sur toute la longueur de 297 mm (paysage fixe).
+                    </p>
+                  ) : (
+                    <>
+                      <Select value={orientation} onChange={(e) => setOrientationOverride(e.target.value as PrintOrientation)} className="mt-2">
+                        <option value="PORTRAIT">Portrait (A5 vertical)</option>
+                        <option value="LANDSCAPE">Paysage (A5 horizontal)</option>
+                      </Select>
+                      <p className="mt-2 text-xs text-muted">
+                        {selectedPrinter
+                          ? "Enregistrée sur le profil de l'imprimante sélectionnée."
+                          : "Enregistrée comme préférence générale d'impression."}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -341,11 +418,15 @@ export function PrintPreviewModal({ open, factureId, onClose, onJobCreated }: Pr
 
             <div className="rounded-xl border border-border bg-white overflow-hidden">
               <div className="border-b border-border px-3 py-2 text-xs text-muted flex items-center justify-between">
-                <span>Aperçu (rendu imprimable)</span>
+                <span>Aperçu (format réel du papier)</span>
                 <span>{context.payload.number} · {fmt}{!isThermal ? ` · ${orientation === "LANDSCAPE" ? "paysage" : "portrait"}` : ""}</span>
               </div>
               <div className="bg-slate-100 p-3 overflow-auto max-h-[65vh]">
-                <iframe title="Aperçu facture" srcDoc={html} className="mx-auto w-full bg-white shadow-sm" style={{ height: isThermal ? "70vh" : "75vh", maxWidth: isThermal ? `${Math.max(220, paperWidthMm * 4)}px` : "100%" }} />
+                {isThermal ? (
+                  <iframe title="Aperçu facture" srcDoc={html} className="mx-auto w-full bg-white shadow-sm" style={{ height: "70vh", maxWidth: `${Math.max(220, paperWidthMm * 4)}px` }} />
+                ) : (
+                  <ScaledInvoicePreview html={html} pageWidthMm={previewPageWidthMm} pageHeightMm={previewPageHeightMm} />
+                )}
               </div>
             </div>
           </div>

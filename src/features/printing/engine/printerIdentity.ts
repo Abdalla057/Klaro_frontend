@@ -58,6 +58,22 @@ export function printerOrientation(printer: PrinterProfile | null, fallback: unk
   return normalizeOrientation(configured ?? fallback);
 }
 
+/**
+ * Orientation logique du document.
+ *
+ * Le modèle A4 de KLARO réserve l'axe de 210 mm à l'en-tête et au pied de page
+ * et utilise la longueur de 297 mm pour les articles. La page doit donc toujours
+ * être générée en 297 x 210 mm (paysage), même si la feuille est alimentée par
+ * son côté long. A5 conserve le choix explicite de l'utilisateur.
+ */
+export function documentOrientationFor(
+  paper: "A4" | "A5",
+  requested: unknown = "PORTRAIT",
+): PrintOrientation {
+  if (paper === "A4") return "LANDSCAPE";
+  return normalizeOrientation(requested);
+}
+
 export function documentPaper(printer: PrinterProfile | null, payload: InvoicePrintPayload): { format: Extract<PaperFormat, "A4" | "A5">; width: 210 | 148 } {
   const width = Number(printer?.paper_width_mm);
   if (width === 148) return { format: "A5", width: 148 };
@@ -86,7 +102,10 @@ export function normalizePayloadForPrinter(payload: InvoicePrintPayload, printer
       ...payload.rendering,
       paper_format: paper.format,
       paper_width_mm: paper.width,
-      orientation: printerOrientation(printer, payload.rendering.orientation),
+      orientation: documentOrientationFor(
+        paper.format,
+        printerOrientation(printer, payload.rendering.orientation),
+      ),
     },
   };
 }

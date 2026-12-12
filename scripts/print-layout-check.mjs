@@ -90,19 +90,38 @@ try {
     rendering: { ...payload.rendering, paper_format: "A4", paper_width_mm: 210, orientation: "PORTRAIT" },
   };
   const portraitHtml = renderInvoiceHtml(hpPortrait);
-  assert.match(portraitHtml, /size: A4 portrait/);
+  assert.match(portraitHtml, /size: 297mm 210mm/);
   assert.match(portraitHtml, /class="document-a4"/);
-  assert.match(portraitHtml, /width: 186mm/);
-  assert.match(portraitHtml, /min-height: 273mm/);
+  assert.match(portraitHtml, /width: 273mm/);
+  assert.match(portraitHtml, /min-height: 186mm/);
+  assert.match(portraitHtml, /document-footer/);
+  assert.doesNotMatch(portraitHtml, /size: A4 portrait/);
   assert.doesNotMatch(portraitHtml, /size: 80mm/);
 
   const landscapeHtml = renderInvoiceHtml({
     ...hpPortrait,
     rendering: { ...hpPortrait.rendering, orientation: "LANDSCAPE" },
   });
-  assert.match(landscapeHtml, /size: A4 landscape/);
+  assert.match(landscapeHtml, /size: 297mm 210mm/);
   assert.match(landscapeHtml, /width: 273mm/);
   assert.match(landscapeHtml, /min-height: 186mm/);
+
+  const a5PortraitHtml = renderInvoiceHtml({
+    ...hpPortrait,
+    rendering: { ...hpPortrait.rendering, paper_format: "A5", paper_width_mm: 148, orientation: "PORTRAIT" },
+  });
+  assert.match(a5PortraitHtml, /size: 148mm 210mm/);
+  assert.match(a5PortraitHtml, /class="document-a5"/);
+  assert.match(a5PortraitHtml, /width: 124mm/);
+  assert.match(a5PortraitHtml, /min-height: 186mm/);
+
+  const a5LandscapeHtml = renderInvoiceHtml({
+    ...hpPortrait,
+    rendering: { ...hpPortrait.rendering, paper_format: "A5", paper_width_mm: 148, orientation: "LANDSCAPE" },
+  });
+  assert.match(a5LandscapeHtml, /size: 210mm 148mm/);
+  assert.match(a5LandscapeHtml, /width: 186mm/);
+  assert.match(a5LandscapeHtml, /min-height: 124mm/);
 
   const thermal58Html = renderInvoiceHtml({
     ...hpPortrait,
@@ -126,8 +145,17 @@ try {
   const hpFromPortrait = normalizePayloadForPrinter(hpPortrait, hpLandscapePrinter);
   assert.equal(hpFromPortrait.rendering.paper_format, "A4");
   assert.equal(hpFromPortrait.rendering.orientation, "LANDSCAPE");
-  assert.match(renderInvoiceHtml(hpFromPortrait), /size: A4 landscape/);
+  assert.match(renderInvoiceHtml(hpFromPortrait), /size: 297mm 210mm/);
   assert.doesNotMatch(renderInvoiceHtml(hpFromPortrait), /THERMAL|size: 80mm/);
+
+  const hpPortraitPrinter = printer({
+    paper_width_mm: 210,
+    connection_config: { orientation: "PORTRAIT" },
+  });
+  const hpA4AlwaysLandscape = normalizePayloadForPrinter(hpPortrait, hpPortraitPrinter);
+  assert.equal(hpA4AlwaysLandscape.rendering.paper_format, "A4");
+  assert.equal(hpA4AlwaysLandscape.rendering.orientation, "LANDSCAPE");
+  assert.match(renderInvoiceHtml(hpA4AlwaysLandscape), /size: 297mm 210mm/);
 
   const xp80Printer = printer({ paper_width_mm: 80, capability: "ESC_POS" });
   const xpFromA4 = normalizePayloadForPrinter(hpPortrait, xp80Printer);
@@ -142,10 +170,18 @@ try {
   );
   assert.equal(hpFromThermal.rendering.paper_format, "A4");
   assert.equal(hpFromThermal.rendering.orientation, "LANDSCAPE");
-  assert.match(renderInvoiceHtml(hpFromThermal), /size: A4 landscape/);
+  assert.match(renderInvoiceHtml(hpFromThermal), /size: 297mm 210mm/);
   assert.doesNotMatch(renderInvoiceHtml(hpFromThermal), /size: 80mm/);
 
-  console.log("print-layout-check: 7 tests OK");
+  const a5FromPrinter = normalizePayloadForPrinter(
+    { ...hpPortrait, rendering: { ...hpPortrait.rendering, paper_format: "A5", paper_width_mm: 148, orientation: "PORTRAIT" } },
+    printer({ paper_width_mm: 148, connection_config: { orientation: "LANDSCAPE" } }),
+  );
+  assert.equal(a5FromPrinter.rendering.paper_format, "A5");
+  assert.equal(a5FromPrinter.rendering.orientation, "LANDSCAPE");
+  assert.match(renderInvoiceHtml(a5FromPrinter), /size: 210mm 148mm/);
+
+  console.log("print-layout-check: 11 tests OK");
 } finally {
   await server.close();
 }

@@ -191,6 +191,8 @@ type StandardLayout = {
   paper: Extract<PaperFormat, "A4" | "A5">;
   orientation: "portrait" | "landscape";
   className: "document-a4" | "document-a5";
+  pageWidth: number;
+  pageHeight: number;
   margin: number;
   contentWidth: number;
   contentHeight: number;
@@ -198,11 +200,23 @@ type StandardLayout = {
   lineHeight: number;
 };
 
+/**
+ * Géométrie du document A4.
+ *
+ * La feuille A4 mesure 210 mm (côté court) par 297 mm (côté long).
+ * Pour KLARO, l'axe de 210 mm porte l'en-tête (haut) et le pied de page (bas),
+ * tandis que les articles utilisent toute la longueur de 297 mm (axe horizontal).
+ * La page logique est donc toujours rendue en 297 x 210 mm ("paysage"), quelle
+ * que soit la façon dont la feuille est physiquement entraînée dans l'imprimante.
+ * Le format A5 conserve, lui, l'orientation explicitement demandée.
+ */
 function standardLayout(r: InvoicePrintPayload["rendering"]): StandardLayout {
   const paper = r.paper_format === "A5" ? "A5" : "A4";
-  const orientation = String(r.orientation).toUpperCase() === "LANDSCAPE" ? "landscape" : "portrait";
   const shortSide = paper === "A5" ? 148 : 210;
   const longSide = paper === "A5" ? 210 : 297;
+  const requestedLandscape = String(r.orientation).toUpperCase() === "LANDSCAPE";
+  const orientation: "portrait" | "landscape" =
+    paper === "A4" || requestedLandscape ? "landscape" : "portrait";
   const pageWidth = orientation === "landscape" ? longSide : shortSide;
   const pageHeight = orientation === "landscape" ? shortSide : longSide;
   const requested = Number(r.margin_mm);
@@ -215,18 +229,20 @@ function standardLayout(r: InvoicePrintPayload["rendering"]): StandardLayout {
     paper,
     orientation,
     className: paper === "A5" ? "document-a5" : "document-a4",
+    pageWidth,
+    pageHeight,
     margin,
     contentWidth: pageWidth - margin * 2,
     contentHeight: pageHeight - margin * 2,
-    baseFont: clamp(Number(r.font_size) || 11, 9, 14),
-    lineHeight: clamp(Number(r.line_spacing) || 1.35, 1.1, 1.8),
+    baseFont: clamp(Number(r.font_size) || 11, 10, 13),
+    lineHeight: clamp(Number(r.line_spacing) || 1.3, 1.1, 1.6),
   };
 }
 
 function standardCss(layout: StandardLayout): string {
-  const { paper, orientation, className, margin, contentWidth, contentHeight, baseFont, lineHeight } = layout;
+  const { className, pageWidth, pageHeight, margin, contentWidth, contentHeight, baseFont, lineHeight } = layout;
   return `
-  @page { size: ${paper} ${orientation}; margin: ${margin}mm; }
+  @page { size: ${pageWidth}mm ${pageHeight}mm; margin: ${margin}mm; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -241,53 +257,73 @@ function standardCss(layout: StandardLayout): string {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  body { max-width: 100%; overflow-wrap: break-word; }
+  body { overflow-wrap: break-word; }
   .${className} {
     width: ${contentWidth}mm;
     min-height: ${contentHeight}mm;
     margin: 0 auto;
     padding: 0;
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     transform: none;
     writing-mode: horizontal-tb;
   }
+  .document-body { flex: 1 1 auto; min-width: 0; }
+  .document-footer { margin-top: auto; }
   img { max-width: 100%; height: auto; }
   .muted { color: #475569; }
   .small { font-size: 0.86em; }
-  .top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; margin-bottom: 10px; }
-  .brand { font-weight: 700; font-size: 1.2em; color: #0f172a; line-height: 1.2; }
-  .doc-title { font-weight: 700; font-size: 1.35em; color: #0f172a; letter-spacing: .01em; }
+  .top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 6px; }
+  .brand { font-weight: 700; font-size: 1.25em; color: #0f172a; line-height: 1.15; }
+  .doc-title { font-weight: 700; font-size: 1.45em; color: #0f172a; letter-spacing: .02em; }
   .meta { margin-top: 2px; }
-  .doc-meta { text-align: right; }
-  .block { border: 1px solid #cbd5e1; padding: 8px; margin: 8px 0; border-radius: 6px; background: #fff; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .label { font-size: .78em; color: #475569; text-transform: uppercase; letter-spacing: .03em; }
+  .doc-meta { text-align: right; min-width: 34%; }
+  .block { border: 1px solid #cbd5e1; padding: 6px 8px; margin: 6px 0; border-radius: 6px; background: #fff; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .label { font-size: .74em; color: #475569; text-transform: uppercase; letter-spacing: .03em; }
   table.items { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .items th, .items td { padding: 6px 4px; vertical-align: top; }
-  .items th { text-align: left; font-size: .76em; color: #475569; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; font-weight: 700; white-space: nowrap; }
-  .items td { border-bottom: 1px solid #f1f5f9; }
+  .items thead { display: table-header-group; }
+  .items tr { break-inside: avoid; page-break-inside: avoid; }
+  .items th, .items td { padding: 3.5px 5px; vertical-align: top; }
+  .items th { text-align: left; font-size: .74em; color: #475569; text-transform: uppercase; border-bottom: 1px solid #cbd5e1; font-weight: 700; white-space: nowrap; }
+  .items td { border-bottom: 1px solid #eef2f7; }
+  .items tbody tr:nth-child(even) td { background: #f8fafc; }
   .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .col-name { overflow-wrap: anywhere; word-break: break-word; padding-right: 6px !important; }
-  .col-qty { width: 9%; }
-  .col-unit { width: 11%; white-space: nowrap; }
+  .col-qty { width: 8%; }
+  .col-unit { width: 9%; }
   .col-price { width: 17%; }
-  .col-discount { width: 15%; }
-  .col-total-std { width: 17%; font-weight: 600; }
-  .name { font-weight: 400; line-height: 1.2; font-size: 1em; }
-  .line-meta { margin-top: 1px; line-height: 1.2; font-size: 0.86em; }
-  .line-desc { margin-top: 1px; }
-  .totals { margin-top: 8px; margin-left: auto; width: 100%; max-width: 100%; }
-  .totals-row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; align-items: baseline; }
+  .col-discount { width: 13%; }
+  .col-total-std { width: 15%; font-weight: 600; }
+  .name { font-weight: 600; line-height: 1.22; font-size: 1em; }
+  .line-meta { margin-top: 1px; line-height: 1.2; font-size: 0.84em; }
+  .line-desc { margin-top: 1px; line-height: 1.2; font-size: 0.84em; }
+  .totals { margin-top: 6px; margin-left: auto; width: 52%; min-width: 240px; }
+  .totals-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 1.5px 0; }
   .totals-row .t-label { flex: 1 1 auto; min-width: 0; padding-right: 4px; }
   .totals-row .t-value { flex: 0 0 auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .totals-row.grand { font-weight: 700; font-size: 1.02em; border-top: 1px solid #cbd5e1; margin-top: 3px; padding-top: 4px; }
-  .footer { margin-top: 14px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #475569; font-size: .86em; }
-  .badge { display: inline-block; padding: 2px 6px; border-radius: 999px; background: #ecfdf5; color: #166534; font-size: .78em; font-weight: 700; }
+  .totals-row.grand { font-weight: 700; font-size: 1.05em; border-top: 1px solid #cbd5e1; margin-top: 2px; padding-top: 3px; }
+  .footer { margin-top: 10px; padding-top: 6px; border-top: 1px solid #cbd5e1; color: #475569; font-size: .84em; break-inside: avoid; page-break-inside: avoid; }
+  .footer-meta { display: flex; justify-content: space-between; gap: 10px; align-items: flex-end; }
+  .signature { margin-top: 8px; text-align: right; }
+  .signature .line { display: inline-block; min-width: 55mm; border-top: 1px solid #94a3b8; padding-top: 2px; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 999px; background: #ecfdf5; color: #166534; font-size: .76em; font-weight: 700; }
+  @media screen {
+    html, body { background: #e2e8f0; }
+    .${className} {
+      width: ${pageWidth}mm;
+      min-height: ${pageHeight}mm;
+      padding: ${margin}mm;
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, .18);
+    }
+  }
   @media print {
-    html, body { width: auto; min-height: 0; margin: 0; padding: 0; }
-    .${className} { width: ${contentWidth}mm; min-height: ${contentHeight}mm; margin: 0; padding: 0; }
+    html, body { width: auto; min-height: 0; margin: 0; padding: 0; background: #fff; }
+    .${className} { width: ${contentWidth}mm; min-height: ${contentHeight}mm; margin: 0; padding: 0; box-shadow: none; }
     .no-print { display: none !important; }
-    tr, .totals-row, .block { break-inside: avoid; page-break-inside: avoid; }
+    tr, .totals-row, .totals, .footer, .block { break-inside: avoid; page-break-inside: avoid; }
   }
   `;
 }
@@ -400,6 +436,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   }).join("");
 
   const layout = standardLayout(r);
+  const footerText = r.show_footer_message === false ? "" : (r.footer_text || "Merci pour votre confiance.");
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Facture ${esc(payload.number)}</title>
@@ -407,6 +444,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
   ${standardCss(layout)}
 </style></head><body>
   <div class="${layout.className}">
+  <div class="document-body">
   <div class="top">
     <div>
       ${logo}
@@ -426,7 +464,7 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
     <div>
       <div class="label">Client</div>
       <div style="font-weight:600">${esc(payload.customer.name || "Client")}</div>
-      ${payload.customer.phone ? `<div class="muted small">${esc(payload.customer.phone)}</div>` : ""}
+      ${payload.customer.phone ? `<div class="muted small">Tél : ${esc(payload.customer.phone)}</div>` : ""}
       ${payload.customer.address ? `<div class="muted small">${esc(payload.customer.address)}</div>` : ""}
     </div>
     <div style="text-align:right">
@@ -436,8 +474,8 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
     </div>
   </div>
   <table class="items">
-    <colgroup><col /><col style="width:11%" /><col style="width:9%" /><col style="width:17%" /><col style="width:15%" /><col style="width:17%" /></colgroup>
-    <thead><tr><th>Article</th><th>Unité</th><th class="num">Qté</th><th class="num">P.U.</th><th class="num">Remise</th><th class="num">Total</th></tr></thead>
+    <colgroup><col style="width:38%" /><col style="width:9%" /><col style="width:8%" /><col style="width:17%" /><col style="width:13%" /><col style="width:15%" /></colgroup>
+    <thead><tr><th>Article</th><th>Unité</th><th class="num col-qty">Qté</th><th class="num col-price">P.U.</th><th class="num col-discount">Remise</th><th class="num col-total-std">Total</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="6" class="muted">Aucune ligne</td></tr>`}</tbody>
   </table>
   <div class="totals">
@@ -446,7 +484,17 @@ export function renderInvoiceHtml(payload: InvoicePrintPayload): string {
     <div class="totals-row grand"><span class="t-label">Reste à payer</span><span class="t-value">${money(payload.totals.remaining, currency)}</span></div>
     ${payments ? `<div class="totals-row"><span class="t-label">Mode(s) de paiement</span><span class="t-value">${esc(payments)}</span></div>` : ""}
   </div>
-  ${r.footer_text ? `<div class="footer">${esc(r.footer_text)}</div>` : ""}
+  </div>
+  <div class="document-footer">
+    <div class="footer">
+      ${footerText ? `<div>${esc(footerText)}</div>` : ""}
+      <div class="footer-meta">
+        <span>Réf : ${esc(payload.meta.sale_reference || "-")}</span>
+        <span>${r.show_tax_id && payload.seller.tax_id ? `ID fiscal : ${esc(payload.seller.tax_id)}` : ""}</span>
+      </div>
+      <div class="signature"><span class="line">Signature et cachet</span></div>
+    </div>
+  </div>
   </div>
 </body></html>`;
 }
